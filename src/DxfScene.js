@@ -34,6 +34,32 @@ const MAX_HATCH_LINES = 20000
  */
 const MAX_HATCH_SEGMENTS = 20000
 
+/** Dash patterns of the common line types, used when the LTYPE table lacks the one an entity or
+ * its layer names. In drawing units, for a line type scale of 1. A positive element is a dash, a
+ * negative one a gap, zero is a dot.
+ */
+const BUILTIN_LINE_TYPES = Object.freeze({
+    CENTER: [12.7, -2.54, 0, -2.54],
+    CENTER2: [6.35, -2.54, 0, -2.54],
+    CENTERX2: [25.4, -5.08, 0, -5.08],
+    DASHED: [6, -3],
+    DASHED2: [3, -1.5],
+    DASHEDX2: [12, -6],
+    HIDDEN: [3, -1.5],
+    HIDDEN2: [1.5, -0.75],
+    HIDDENX2: [6, -3],
+    PHANTOM: [12, -3, 0.5, -3, 0.5, -3],
+    DOT: [0, -3]
+})
+/** Limit pattern repetitions along an entity, and the pattern elements they come to, to some
+ * reasonable values to mitigate hanging and out-of-memory issues on bad files. A denser line is
+ * drawn solid, which is what it looks like.
+ */
+const MAX_LINE_TYPE_REPETITIONS = 20000
+const MAX_LINE_TYPE_ELEMENTS = 80000
+/** Length a dot is drawn with, for a line type scale of 1. */
+const LINE_TYPE_DOT_LENGTH = 0.5
+
 
 /** Default values for system variables. Entry may be either value or function to call for obtaining
  * a value, the function `this` argument is DxfScene.
@@ -182,6 +208,9 @@ export class DxfScene {
             }
         }
 
+        this.lineTypeScale = this.vars.get("LTSCALE") ?? 1
+        this._LoadLineTypes(dxf.tables?.lineType?.lineTypes ?? {})
+
         if (dxf.tables && dxf.tables.dimstyle) {
             for (const [, style] of Object.entries(dxf.tables.dimstyle.dimStyles)) {
                 this.dimStyles.set(style.name, style)
@@ -256,6 +285,38 @@ export class DxfScene {
         delete this.layers
         delete this.blocks
         delete this.textRenderer
+    }
+
+    /** Index the dash patterns. Line type ID is an index in `lineTypePatterns`, zero is the solid
+     * line, which is what a line type without a pattern is as well.
+     *
+     * @param {{}} lineTypes Records of the LTYPE table.
+     */
+    _LoadLineTypes(lineTypes) {
+        this.lineTypePatterns = [null]
+        /* Indexed by upper-case name, value is line type ID. */
+        this.lineTypes = new Map()
+        /* Lengths are kept for a scale of 1. Entities scale what they use of them, since a file may
+         * hold a pattern of very many elements and many short lines drawn with it.
+         */
+        const Add = (name, elements) => {
+            const lengths = elements.map(
+                element => element === 0 ? LINE_TYPE_DOT_LENGTH : Math.abs(element))
+            const totalLength = lengths.reduce((sum, length) => sum + length, 0)
+            this.lineTypePatterns.push({elements, lengths, totalLength})
+            this.lineTypes.set(name, this.lineTypePatterns.length - 1)
+        }
+        for (const lineType of Object.values(lineTypes)) {
+            const name = lineType.name?.toUpperCase()
+            if (name && lineType.pattern?.length > 0 && lineType.patternLength) {
+                Add(name, lineType.pattern)
+            }
+        }
+        for (const [name, pattern] of Object.entries(BUILTIN_LINE_TYPES)) {
+            if (!this.lineTypes.has(name)) {
+                Add(name, pattern)
+            }
+        }
     }
 
     /** @returns {boolean} False to suppress the specified entity, true to permit rendering. */
@@ -443,6 +504,11 @@ export class DxfScene {
          */
         const ocsTransform = this._GetEntityOcsTransform(entity)
         for (const renderEntity of renderEntities) {
+            if (renderEntity.lineType) {
+                /* An infinite coordinate would never run out of dashes. */
+                renderEntity.Validate()
+                this._DashEntity(renderEntity, (entity.lineTypeScale ?? 1) * this.lineTypeScale)
+            }
             if (ocsTransform) {
                 renderEntity.vertices = TransformVertices(renderEntity.vertices, ocsTransform)
             }
@@ -477,11 +543,90 @@ export class DxfScene {
      * @param {object} entity Raw DXF entity.
      * @param {?object} vertex Polyline vertex the line type is queried for, if any.
      * @param {?BlockContext} blockCtx
-     * @returns {number}
+     * @returns {number} Line type ID, zero for a solid line.
      */
     _GetLineType(entity, vertex = null, blockCtx = null) {
-        //XXX lookup
-        return 0
+        let name = (vertex?.lineType ?? entity.lineType)?.toUpperCase()
+        if (!name || name === "BYLAYER") {
+            const layer = this.layers.get(this._GetEntityLayer(entity, blockCtx))
+            name = layer?.lineType?.toUpperCase()
+        }
+        //XXX BYBLOCK is drawn solid
+        return this.lineTypes.get(name) ?? 0
+    }
+
+    /** Replace a line or polyline with the dashes of its line type. The pattern starts over with
+     * each entity and runs on through a polyline's vertices.
+     *
+     * @param {Entity} entity Rendering entity with a line type.
+     * @param {number} scale Line type scale.
+     */
+    _DashEntity(entity, scale) {
+        const pattern = this.lineTypePatterns[entity.lineType]
+        /* Dashes are solid lines themselves, so they are batched with the other ones. */
+        entity.lineType = 0
+        const patternLength = pattern.totalLength * scale
+        if (!(patternLength > 1e-10)) {
+            return
+        }
+        /* A LINE is a path of two vertices. */
+        const path = entity.shape ? [...entity.vertices, entity.vertices[0]] : entity.vertices
+        let pathLength = 0
+        for (let i = 1; i < path.length; i++) {
+            pathLength += Math.hypot(path[i].x - path[i - 1].x, path[i].y - path[i - 1].y)
+        }
+        const repetitions = pathLength / patternLength
+        if (repetitions > MAX_LINE_TYPE_REPETITIONS ||
+            repetitions * pattern.elements.length > MAX_LINE_TYPE_ELEMENTS) {
+            return
+        }
+        const dashes = this._DashPath(path, pattern, scale)
+        if (dashes.length > 0) {
+            entity.type = Entity.Type.LINE_SEGMENTS
+            entity.vertices = dashes
+            entity.shape = false
+        }
+    }
+
+    /**
+     * @param {Array<{x: number, y: number}>} path Connected vertices.
+     * @param {{elements: number[], lengths: number[]}} pattern
+     * @param {number} scale Line type scale.
+     * @returns {Array<{x: number, y: number}>} Start and end of each dash.
+     */
+    _DashPath(path, {elements, lengths}, scale) {
+        const dashes = []
+        let index = 0
+        let consumed = 0
+        for (let i = 1; i < path.length; i++) {
+            const start = path[i - 1]
+            const dx = path[i].x - start.x
+            const dy = path[i].y - start.y
+            const length = Math.hypot(dx, dy)
+            if (length < 1e-10) {
+                continue
+            }
+            let position = 0
+            while (position < length - 1e-10) {
+                /* Counted by the step itself: far along a line `position` is too coarse to tell how
+                 * much of the pattern element a short step has taken, or to move by it at all.
+                 */
+                const step = Math.min(lengths[index] * scale - consumed, length - position)
+                const end = position + step
+                if (elements[index] >= 0 && end > position) {
+                    dashes.push({x: start.x + dx * position / length,
+                                 y: start.y + dy * position / length},
+                                {x: start.x + dx * end / length, y: start.y + dy * end / length})
+                }
+                consumed += step
+                position = end
+                if (consumed >= lengths[index] * scale - 1e-10) {
+                    consumed = 0
+                    index = (index + 1) % elements.length
+                }
+            }
+        }
+        return dashes
     }
 
     /** Check if start/end with are not specified. */
