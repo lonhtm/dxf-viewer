@@ -1109,9 +1109,16 @@ export class DxfScene {
             return
         }
 
-        /* A repeated corner leaves a triangle with no area. */
-        const triangles = (corners.length == 4 ? SplitQuad(corners) : [[0, 1, 2]])
-            .filter(t => Math.abs(DoubledSignedArea(...t.map(i => corners[i]))) > Number.EPSILON)
+        /* A repeated corner is left out. Across the outline from the one it repeats, it would give
+         * the 0-2 or the 1-3 diagonal no length, and both triangles of that split no area.
+         */
+        const outline = corners.filter(
+            (corner, i) => corners.findIndex(other => other.equals(corner)) === i)
+        if (outline.length < 3) {
+            return
+        }
+        const triangles = (outline.length == 4 ? SplitQuad(outline) : [[0, 1, 2]])
+            .filter(t => Math.abs(DoubledSignedArea(...t.map(i => outline[i]))) > Number.EPSILON)
         if (triangles.length == 0) {
             return
         }
@@ -1122,12 +1129,12 @@ export class DxfScene {
         if (triangles.length == 1) {
             yield new Entity({
                 type: Entity.Type.TRIANGLES,
-                vertices: triangles[0].map(i => corners[i]), indices: [0, 1, 2], layer, color
+                vertices: triangles[0].map(i => outline[i]), indices: [0, 1, 2], layer, color
             })
         } else {
             yield new Entity({
                 type: Entity.Type.TRIANGLES,
-                vertices: corners, indices: triangles.flat(), layer, color
+                vertices: outline, indices: triangles.flat(), layer, color
             })
         }
     }
