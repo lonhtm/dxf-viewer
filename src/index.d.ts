@@ -17,6 +17,7 @@ export type DxfSceneOptions = {
     minArcTessellationSubdivisions?: number,
     wireframeMesh?: boolean,
     suppressPaperSpace?: boolean,
+    hidingLayerStates?: ("off" | "frozen")[] | null,
     textOptions?: TextRendererOptions,
 }
 

@@ -106,6 +106,13 @@ function CheckFinitePoint(v, what) {
     }
 }
 
+/** @param {?string} layerName
+ * @returns {boolean} True for the layer an entity of a block takes from the insert of the block.
+ */
+function IsInheritedLayer(layerName) {
+    return (layerName ?? "0") === "0"
+}
+
 /** @param {Array<{x: number, y: number}>} vertices
  * @param {Matrix3} transform
  * @returns {Vector2[]} New vertices, the source ones are left untouched.
@@ -208,6 +215,8 @@ export class DxfScene {
             }
         }
 
+        this._LoadHidingLayers()
+
         this.lineTypeScale = this.vars.get("LTSCALE") ?? 1
         this._LoadLineTypes(dxf.tables?.lineType?.lineTypes ?? {})
 
@@ -231,6 +240,9 @@ export class DxfScene {
 
         this.textRenderer = new TextRenderer(fontFetchers, this.options.textOptions)
         this.hasMissingChars = false
+        /* Hidden ones included, for the attributes which follow them. */
+        this.allInserts = new Map(dxf.entities.filter(entity => entity.type === "INSERT")
+            .map(entity => [entity.handle, entity]))
         await this._FetchFonts(dxf)
 
         /* Scan all entities to analyze block usage statistics. */
@@ -240,12 +252,13 @@ export class DxfScene {
             }
             if (entity.type === "INSERT") {
                 this.inserts.set(entity.handle, entity)
-                const block = this.blocks.get(entity.name)
+                const block = this._GetInsertedBlock(entity)
                 block?.RegisterInsert(entity)
 
             } else if (entity.type == "DIMENSION") {
                 if ((entity.block ?? null) !== null) {
-                    const block = this.blocks.get(entity.block)
+                    const insert = {name: entity.block, layer: entity.layer}
+                    const block = this._GetInsertedBlock(insert)
                     block?.RegisterInsert(entity)
                 }
             }
@@ -255,7 +268,7 @@ export class DxfScene {
             if (block.data.hasOwnProperty("entities")) {
                 const blockCtx = block.DefinitionContext()
                 for (const entity of block.data.entities) {
-                    if (!this._FilterEntity(entity)) {
+                    if (!this._FilterEntity(entity, blockCtx)) {
                         continue
                     }
                     this._ProcessDxfEntity(entity, blockCtx)
@@ -319,10 +332,86 @@ export class DxfScene {
         }
     }
 
-    /** @returns {boolean} False to suppress the specified entity, true to permit rendering. */
-    _FilterEntity(entity) {
+    /** Index the layers which hide what is on them, by upper-case name, since layer names are not
+     * case-sensitive. Value is the state which hides, "frozen" when the layer is off as well.
+     */
+    _LoadHidingLayers() {
+        const states = this.options.hidingLayerStates
+        this.hidingLayers = new Map()
+        for (const layer of states ? this.layers.values() : []) {
+            if (layer.frozen && states.includes("frozen")) {
+                this.hidingLayers.set(layer.name.toUpperCase(), "frozen")
+            } else if (layer.visible === false && states.includes("off")) {
+                this.hidingLayers.set(layer.name.toUpperCase(), "off")
+            }
+        }
+    }
+
+    /** @param {?string} layerName
+     * @returns {?string} State of the layer which hides what is on it, null if none does.
+     */
+    _GetHidingState(layerName) {
+        return this.hidingLayers.get(layerName?.toUpperCase()) ?? null
+    }
+
+    /** @param {object} entity Raw DXF entity.
+     * @param {?BlockContext} blockCtx
+     * @returns {boolean} True if the state of a layer hides the entity.
+     */
+    _IsHiddenByLayer(entity, blockCtx) {
+        const layerName = this._GetEntityLayer(entity, blockCtx)
+        const isInsert = entity.type === "INSERT" ||
+            (entity.type === "DIMENSION" && this.blocks.has(entity.block))
+        if (blockCtx && IsInheritedLayer(layerName)) {
+            return !isInsert && blockCtx.isLayerZeroHidden
+        }
+        if (entity.type === "ATTRIB" && this.allInserts.has(entity.ownerHandle)) {
+            const insertState =
+                this._GetHidingState(this.allInserts.get(entity.ownerHandle).layer ?? "0")
+            if (insertState === "frozen" || (insertState && IsInheritedLayer(layerName))) {
+                return true
+            }
+            if (IsInheritedLayer(layerName)) {
+                return false
+            }
+        }
+        const state = this._GetHidingState(layerName)
+        /* What is in the block of an insert has layers of its own. */
+        return isInsert ? state === "frozen" : state !== null
+    }
+
+    /** Get the block an insert refers to. Entities on layer "0" of the block are on the layer of
+     * the insert. When that one is off, they are left out of a copy of the block, which such
+     * inserts share.
+     *
+     * @param {{name: string, layer: ?string}} insert Not nested in a block.
+     * @returns {?Block}
+     */
+    _GetInsertedBlock(insert) {
+        const block = this.blocks.get(insert.name)
+        if (!block || this._GetHidingState(insert.layer ?? "0") !== "off") {
+            return block
+        }
+        /* No DXF name has a line break. */
+        const name = `${insert.name}\nlayer 0 off`
+        if (!this.blocks.has(name)) {
+            const data = {...block.data, name, originalName: insert.name}
+            this.blocks.set(name, new Block(data, true))
+        }
+        return this.blocks.get(name)
+    }
+
+    /** @param {object} entity Raw DXF entity.
+     * @param {?BlockContext} blockCtx
+     * @returns {boolean} False to suppress the specified entity, true to permit rendering.
+     */
+    _FilterEntity(entity, blockCtx = null) {
         if (entity.hidden) {
             return false
+        }
+        if (this.options.hidingLayerStates) {
+            return !this._IsHiddenByLayer(entity, blockCtx) &&
+                (!this.options.suppressPaperSpace || !entity.inPaperSpace)
         }
         const layerName = this._GetEntityLayer(entity)
         if (layerName != "0") {
@@ -361,8 +450,8 @@ export class DxfScene {
         }
 
         /* Should return false if unable to resolve some characters, true otherwise. */
-        const ProcessEntity = async (entity) => {
-            if (!this._FilterEntity(entity)) {
+        const ProcessEntity = async (entity, blockCtx = null) => {
+            if (!this._FilterEntity(entity, blockCtx)) {
                 return true
             }
             let texts
@@ -400,7 +489,7 @@ export class DxfScene {
             if (block.data.hasOwnProperty("entities")) {
                 for (const entity of block.data.entities) {
                     if (IsTextEntity(entity)) {
-                        if (!await ProcessEntity(entity)) {
+                        if (!await ProcessEntity(entity, block.DefinitionContext())) {
                             return
                         }
                     }
@@ -1949,15 +2038,21 @@ export class DxfScene {
                 return
             }
             const nestedCtx = blockCtx.NestedBlockContext(block, entity)
+            if (!IsInheritedLayer(entity.layer)) {
+                nestedCtx.isLayerZeroHidden = this._GetHidingState(entity.layer) !== null
+            }
             if (block.data.entities) {
                 for (const entity of block.data.entities) {
+                    if (this.options.hidingLayerStates && !this._FilterEntity(entity, nestedCtx)) {
+                        continue
+                    }
                     this._ProcessDxfEntity(entity, nestedCtx)
                 }
             }
             return
         }
 
-        const block = this.blocks.get(entity.name)
+        const block = this._GetInsertedBlock(entity)
         if (!block) {
             console.warn("Unresolved block reference in INSERT: " + entity.name)
             return
@@ -1985,8 +2080,8 @@ export class DxfScene {
                 this._FlattenBatch(batch, layer, color, lineType, transform)
             }
         } else {
-            const key = new BatchingKey(layer, entity.name, BatchingKey.GeometryType.BLOCK_INSTANCE,
-                                        color, lineType)
+            const key = new BatchingKey(layer, block.data.name,
+                                        BatchingKey.GeometryType.BLOCK_INSTANCE, color, lineType)
             const batch = this._GetBatch(key)
             batch.PushInstanceTransform(transform)
         }
@@ -2788,8 +2883,9 @@ export class DxfScene {
             scene.batches.push(b.Serialize(buffers))
         })
 
+        const states = this.options.hidingLayerStates
         for (const layer of this.layers.values()) {
-            if (layer.frozen) {
+            if (layer.frozen && (states?.includes("frozen") ?? true)) {
                 continue
             }
             scene.layers.push({
@@ -2800,7 +2896,7 @@ export class DxfScene {
                  * setting the user may turn back on, so the viewer hides the objects rather than
                  * the scene dropping them. Absent group 62 means the layer is on.
                  */
-                visible: layer.visible ?? true
+                visible: states ? true : layer.visible ?? true
             })
         }
 
@@ -2994,9 +3090,12 @@ class RenderBatch {
 }
 
 class Block {
-    /** @param {{}} data Raw DXF entity. */
-    constructor(data) {
+    /** @param {{}} data Raw DXF entity.
+     * @param {boolean} isLayerZeroHidden See `BlockContext.isLayerZeroHidden`.
+     */
+    constructor(data, isLayerZeroHidden = false) {
         this.data = data
+        this.isLayerZeroHidden = isLayerZeroHidden
         /* Number of times referenced from top-level entities (INSERT). */
         this.useCount = 0
         /* Number of times referenced by other block. */
@@ -3084,7 +3183,9 @@ class BlockContext {
          * path, and thus the only way to detect a reference cycle which does not include the
          * outermost block.
          */
-        this.blockPath = [this.name]
+        this.blockPath = [block.data.originalName ?? this.name]
+        /* True if the layer entities on layer "0" take from the insert is one which hides them. */
+        this.isLayerZeroHidden = block.isLayerZeroHidden
     }
 
     /** @returns {string} Block name */
@@ -3188,6 +3289,7 @@ class BlockContext {
         const ctx = new BlockContext(this.block, BlockContext.Type.NESTED_DEFINITION)
         ctx.transform = new Matrix3().multiplyMatrices(this.transform, nestedTransform)
         ctx.blockPath = this.blockPath.concat(block.data.name)
+        ctx.isLayerZeroHidden = this.isLayerZeroHidden
         return ctx
     }
 }
@@ -3526,6 +3628,17 @@ DxfScene.DefaultOptions = {
      * @default
      */
     suppressPaperSpace: false,
+    /** States of a layer which hide what is on it, any of "off" and "frozen". Each entity is hidden
+     * or not by itself, as CAD programs do it: an entity on layer "0" of a block takes the layer
+     * the block is inserted on, a block inserted on a layer switched off loses those entities only,
+     * and one inserted on a frozen layer is hidden as a whole. What is hidden is not in the scene,
+     * so it does not count for the bounds, and DxfViewer.ShowLayer() can not show it.
+     *
+     * By default frozen layers are left out and layers switched off are hidden by the viewer, a
+     * block with all its content by the layer it is inserted on, until ShowLayer() shows them.
+     * @default
+     */
+    hidingLayerStates: null,
     /* Read from the leaf module rather than from TextRenderer.DefaultOptions, which is not yet
      * initialized at this point when the module graph is entered through TextRenderer.js. See
      * TextRendererOptions.js.
