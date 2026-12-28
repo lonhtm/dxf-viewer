@@ -6,7 +6,7 @@
 import {test} from "node:test"
 import assert from "node:assert"
 
-import {Build, Lines, Triangles} from "./annotation-drawing.mjs"
+import {Build, CheckLinearTime, Lines, Triangles} from "./annotation-drawing.mjs"
 
 /** Up to the right, then level. Its text is on the right of it. */
 const Leader = (groups = "71 1 73 3", points = [[0, 0], [30, 40], [50, 40]]) =>
@@ -192,9 +192,8 @@ test("a malformed leader is skipped, and the rest of the drawing is there", asyn
 })
 
 test("a splined leader with very many points takes no time to speak of", async () => {
-    const points = Array.from({length: 20000}, (_, i) => [i, i % 2])
-    const start = performance.now()
-    const {primitives} = await Build(Leader("71 0 72 1 73 3", points))
-    assert.ok(Lines(primitives).length > 0)
-    assert.ok(performance.now() - start < 5000, `${performance.now() - start} ms`)
+    await CheckLinearTime(async size => {
+        const points = Array.from({length: size}, (_, i) => [i, i % 2])
+        await Build(Leader("71 0 72 1 73 3", points))
+    }, 500)
 })

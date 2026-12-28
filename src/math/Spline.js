@@ -123,7 +123,7 @@ export function InterpolateBSpline(t, degree, points, knots = null, weights = nu
  * @param {number} subdivisions Number of segments in each.
  * @returns {number[][]} `count * subdivisions + 1` points.
  */
-export function SampleSpans({degree, controlPoints, knots}, first, count, subdivisions) {
+function SampleSpans({degree, controlPoints, knots}, first, count, subdivisions) {
     const result = []
     for (let i = first; i < first + count; i++) {
         const spanPoints = controlPoints.slice(i, i + degree + 1)
@@ -134,6 +134,22 @@ export function SampleSpans({degree, controlPoints, knots}, first, count, subdiv
         }
     }
     return result
+}
+
+/** Get points of the open spline given by fit points, every fit point among them.
+ *
+ * @param {Array<{x: number, y: number, z: ?number}>} fitPoints
+ * @param {?{x: number, y: number, z: ?number}} startTangent
+ * @param {?{x: number, y: number, z: ?number}} endTangent
+ * @param {number} subdivisions Number of segments between two fit points.
+ * @returns {?number[][]} Null when there are no two different fit points.
+ */
+export function InterpolateFitPoints(fitPoints, startTangent, endTangent, subdivisions) {
+    const spline = FitPointsToBSpline(fitPoints, startTangent, endTangent)
+    if (!spline) {
+        return null
+    }
+    return SampleSpans(spline, 0, spline.knots.length - 2 * spline.degree - 1, subdivisions)
 }
 
 /** Interpolate a closed spline given by fit points: one which returns to its first point as

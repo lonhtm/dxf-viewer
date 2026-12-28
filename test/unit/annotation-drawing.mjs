@@ -1,6 +1,8 @@
 /** Builds small drawings with a dimension style from DXF text, for the tests of the entities which
  * take their looks from it. Not a test file itself.
  */
+import assert from "node:assert"
+
 import DxfParser from "../../src/parser/DxfParser.js"
 import {DxfScene} from "../../src/DxfScene.js"
 import {PrimitiveType, SceneReader} from "../../src/SceneReader.js"
@@ -69,4 +71,26 @@ export function Lines(primitives) {
 export function Triangles(primitives) {
     return primitives.filter(({type}) => type === PrimitiveType.TRIANGLE)
         .map(({vertices}) => vertices.map(p => p.map(Round)))
+}
+
+/** Checks that the time of a task grows with its size and not with the square of it, whatever else
+ * the machine is doing: the fastest of a few runs is taken, of a size and of eight times as much.
+ *
+ * @param {function(number)} Run
+ * @param {number} size
+ */
+export async function CheckLinearTime(Run, size) {
+    async function Fastest(size) {
+        let fastest = Infinity
+        for (let i = 0; i < 5; i++) {
+            const start = performance.now()
+            await Run(size)
+            fastest = Math.min(fastest, performance.now() - start)
+        }
+        return fastest
+    }
+    await Run(size)
+    const growth = await Fastest(size * 8) / await Fastest(size)
+    /* 8 when it is linear, 64 when it is quadratic. */
+    assert.ok(growth < 28, `eight times the size takes ${growth.toFixed(1)} times as long`)
 }

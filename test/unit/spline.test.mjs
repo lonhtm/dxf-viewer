@@ -11,6 +11,7 @@ import assert from "node:assert"
 import {
     FitPointsToBSpline, InterpolateBSpline, InterpolateClosedFitPoints
 } from "../../src/math/Spline.js"
+import {Build, CheckLinearTime, Lines} from "./annotation-drawing.mjs"
 
 const P = (x, y, z = 0) => ({x, y, z})
 
@@ -231,9 +232,30 @@ test("no closed spline goes through fewer than three points", () => {
     assert.strictEqual(InterpolateClosedFitPoints([], 8), null)
 })
 
-test("a closed spline of very many points takes no time to speak of", () => {
-    const points = Array.from({length: 20000}, (_, i) => P(Math.cos(i / 3183) * i, Math.sin(i) * 9))
-    const start = performance.now()
-    assert.strictEqual(InterpolateClosedFitPoints(points, 16).length, 320000)
-    assert.ok(performance.now() - start < 5000, `${performance.now() - start} ms`)
+test("a spline of very many points takes no time to speak of, open or closed", async () => {
+    for (const flags of [8, 9]) {
+        await CheckLinearTime(async size => {
+            const points = Array.from({length: size}, (_, i) => [i, Math.sin(i) * 9])
+            await Build(FitSpline(points).replace("70 8", `70 ${flags}`))
+        }, 500)
+    }
+})
+
+const FitSpline = points => `0 SPLINE 8 0 70 8 71 3 72 0 73 0 74 ${points.length} ` +
+    points.map(([x, y]) => `11 ${x} 21 ${y}`).join(" ")
+
+test("an open spline passes through its fit points, near or far from each other", async () => {
+    for (const points of [
+        [[0, 0], [100, 0], [100.5, 3], [101, 0], [200, 0]],
+        [[0, 0], [200, 0], [201, 1], [202, 0], [203, 1], [204, 0], [205, 1], [206, 0], [400, 0]],
+        [[0, 0], [10, 5], [20, 0], [30, 5], [40, 0]],
+        [[0, 0], [80, 0], [82, 0.6], [83.4, 2], [84, 4], [84, 84]],
+        [[0, 0], [5, 5]]
+    ]) {
+        const [line] = Lines((await Build(FitSpline(points))).primitives)
+        for (const [x, y] of points) {
+            const distance = Math.min(...line.map(p => Math.hypot(p[0] - x, p[1] - y)))
+            assert.ok(distance < 0.002, `${x}, ${y} is ${distance} away`)
+        }
+    }
 })

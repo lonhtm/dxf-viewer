@@ -4,7 +4,7 @@ import {Matrix3, Vector2, Vector3} from "three"
 import {MatrixRotateCW, MatrixScale, MatrixTranslate} from "./math/utils.js"
 import {OcsBasis, OcsToWcsMatrix, WcsToOcs} from "./math/Ocs.js"
 import {
-    FitPointsToBSpline, InterpolateBSpline, InterpolateClosedFitPoints, SampleSpans
+    InterpolateBSpline, InterpolateClosedFitPoints, InterpolateFitPoints
 } from "./math/Spline.js"
 import {TextRenderer, ParseSpecialChars, HAlign, VAlign} from "./TextRenderer.js"
 import {DefaultTextOptions} from "./TextRendererOptions.js"
@@ -33,8 +33,8 @@ const POINT_SHAPE_BLOCK_NAME = "__point_shape"
 const BLOCK_FLATTENING_VERTICES_THRESHOLD = 1024
 /** Number of subdivisions per spline point. */
 const SPLINE_SUBDIVISION = 4
-/** Segments between two fit points of a closed spline. */
-const CLOSED_SPLINE_SUBDIVISION = 16
+/** Segments between two fit points of a spline. */
+const FIT_SPLINE_SUBDIVISION = 16
 /** Segments between two vertices of a leader drawn as a spline. */
 const LEADER_SPLINE_SUBDIVISION = 32
 
@@ -1894,11 +1894,10 @@ export class DxfScene {
         const Direction = (a, b) => ({x: b.x - a.x, y: b.y - a.y})
         const n = points.length
         points.forEach(p => CheckFinitePoint(p, "leader vertex"))
-        const spline = FitPointsToBSpline(
+        return InterpolateFitPoints(
             points, Direction(points[0], points[1]),
-            endDirection ?? Direction(points[n - 2], points[n - 1]))
-        const count = spline.knots.length - 2 * spline.degree - 1
-        return SampleSpans(spline, 0, count, LEADER_SPLINE_SUBDIVISION).map(([x, y]) => ({x, y}))
+            endDirection ?? Direction(points[n - 2], points[n - 1]), LEADER_SPLINE_SUBDIVISION
+        ).map(([x, y]) => ({x, y}))
     }
 
     *_DecomposeTolerance(entity, blockCtx) {
@@ -3446,29 +3445,24 @@ export class DxfScene {
         const color = this._GetEntityColor(entity, blockCtx)
         const layer = this._GetEntityLayer(entity, blockCtx)
         const lineType = this._GetLineType(entity, null, blockCtx)
-        let degree, controlPoints, knots
-        if (entity.controlPoints) {
-            degree = entity.degreeOfSplineCurve
-            controlPoints = entity.controlPoints.map(p => [p.x, p.y])
-            knots = entity.knotValues
-        } else {
+        if (!entity.controlPoints) {
             const closed = entity.closed ?
-                InterpolateClosedFitPoints(entity.fitPoints, CLOSED_SPLINE_SUBDIVISION) : null
-            if (closed) {
+                InterpolateClosedFitPoints(entity.fitPoints, FIT_SPLINE_SUBDIVISION) : null
+            const points = closed ??
+                InterpolateFitPoints(entity.fitPoints, entity.startTangent, entity.endTangent,
+                                     FIT_SPLINE_SUBDIVISION)
+            if (points) {
                 yield new Entity({
                     type: Entity.Type.POLYLINE,
-                    vertices: closed.map(([x, y]) => ({x, y})),
-                    layer, color, lineType, shape: true
+                    vertices: points.map(([x, y]) => ({x, y})),
+                    layer, color, lineType, shape: closed !== null
                 })
-                return
             }
-            const spline = FitPointsToBSpline(entity.fitPoints, entity.startTangent,
-                                              entity.endTangent)
-            if (!spline) {
-                return
-            }
-            ({degree, controlPoints, knots} = spline)
+            return
         }
+        const degree = entity.degreeOfSplineCurve
+        const controlPoints = entity.controlPoints.map(p => [p.x, p.y])
+        const knots = entity.knotValues
         const vertices = []
         const subdivisions = controlPoints.length * SPLINE_SUBDIVISION
         const step = 1 / subdivisions
