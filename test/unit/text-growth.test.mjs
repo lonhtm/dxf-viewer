@@ -74,9 +74,13 @@ for (const [name, Read] of Object.entries(READERS)) {
 }
 
 test("the name of a font is not read again for every part of a text", async () => {
-    await CheckLinearTime(size => {
-        new MTextFormatParser().Parse(`\\f${"g".repeat(size)};${"{A}".repeat(size)}`)
-    }, 2000)
+    /* Nothing like a font of symbols, and what goes on like the name of one. */
+    for (const name of ["g", "gdt_"]) {
+        await CheckLinearTime(size => {
+            const font = name + name.at(-1).repeat(size)
+            new MTextFormatParser().Parse(`\\f${font};${"{A}".repeat(size)}`)
+        }, 2000)
+    }
 })
 
 /** Through the whole of it, with what lays the texts out. */
