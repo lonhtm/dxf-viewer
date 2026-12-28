@@ -149,6 +149,9 @@ EntityParser.prototype.parseEntity = function(scanner, curr) {
         case 171: // 1 left, 2 center, 3 right
             Text().alignment = curr.value
             break
+        case 340:
+            Text().styleHandle = curr.value
+            break
         case 341:
             Block().handle = curr.value
             break

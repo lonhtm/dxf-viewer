@@ -795,6 +795,10 @@ DxfParser.prototype._parse = function(dxfString) {
                 style.subClassMarker = curr.value
                 curr = scanner.next()
                 break
+            case 5:
+                style.handle = curr.value
+                curr = scanner.next()
+                break
             case 2:
                 style.styleName = curr.value
                 styleName = curr.value

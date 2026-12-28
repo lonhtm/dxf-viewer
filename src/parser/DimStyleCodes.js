@@ -35,6 +35,7 @@ const codes = new Map([
      * into names by resolveDimStyleBlocks() once the whole file is read, because the BLOCKS section
      * may follow the TABLES section.
      */
+    [340, "DIMTXSTY"],
     [341, "DIMLDRBLK_handle"],
     [342, "DIMBLK_handle"],
     [343, "DIMBLK1_handle"],

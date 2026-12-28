@@ -1,6 +1,5 @@
 import {Vector2, Matrix3} from "three"
 import {MatrixRotateCW, MatrixScale, MatrixTranslate} from "./math/utils.js"
-import {ParseSpecialChars} from "./TextRenderer.js"
 
 /** Geometry produced for one DIMENSION entity: the lines, filled triangles and text placements
  * that render it. Populated by LinearDimension and consumed by DxfScene.
@@ -93,6 +92,7 @@ export class LinearDimension {
      * @property {?number} angle Rotation angle for rotated dimension, deg.
      * @property {boolean} isAligned Dimension line is parallel to base line for aligned dimension.
      * @property {?string} text Dimension text pattern.
+     * @property {function(string): string} FormatText Resolves the format codes of the text.
      * @property {?Vector2} textAnchor Text location (middle point) override.
      * @property {?number} textRotation Rotation angle of the dimension text away from its default
      *  orientation (the direction of the dimension line)
@@ -318,7 +318,7 @@ export class LinearDimension {
         }
         if ((this.params.text ?? "") != "" && this.params.text.indexOf("<>") == -1) {
             /* No value placeholder, just return the text. */
-            return ParseSpecialChars(this.params.text)
+            return this.params.FormatText(this.params.text)
         }
 
         let measurement = this.d2.distanceTo(this.d1)
@@ -374,6 +374,6 @@ export class LinearDimension {
             measText = this.params.text.replaceAll("<>", measText)
         }
 
-        return ParseSpecialChars(measText)
+        return this.params.FormatText(measText)
     }
 }

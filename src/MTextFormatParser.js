@@ -395,6 +395,33 @@ export class MTextFormatParser {
         return this.entities
     }
 
+    /** @returns {string} All of the text in one line, the parts of a stack beside each other. */
+    GetLine() {
+
+        function Join(items) {
+            return items.map(item => {
+                switch (item.type) {
+                case EntityType.TEXT:
+                    return item.content
+                case EntityType.SCOPE:
+                    return Join(item.content)
+                case EntityType.STACK:
+                    return item.divider === "^" ?
+                        ` ${item.numerator} ${item.denominator}` :
+                        ` ${item.numerator}/${item.denominator}`
+                case EntityType.PARAGRAPH:
+                case EntityType.NON_BREAKING_SPACE:
+                case EntityType.TAB:
+                    return " "
+                default:
+                    return ""
+                }
+            }).join("")
+        }
+
+        return Join(this.GetContent())
+    }
+
     /** Return only text chunks in a flattened sequence of strings. */
     *GetText() {
 

@@ -3,7 +3,7 @@
  * A symbol which is not known for certain fails the whole entity, since a frame with a wrong or a
  * missing symbol states another tolerance than the drawing does.
  */
-import {IsSymbolFont, symbols} from "./SymbolFont.js"
+import {EncodeSymbols, IsSymbolFont, symbols} from "./SymbolFont.js"
 import {ParseSpecialChars} from "./TextRenderer.js"
 
 /** Height of a row, in heights of its text. */
@@ -24,12 +24,13 @@ const ITEM_GAP = 0.2
  * which is selected as in an MTEXT: `{\Fgdt;j}`.
  *
  * @param {string} content
- * @returns {ToleranceItem[][][]} Rows without content and cells without content are left out.
+ * @param {?string} fontName Font of its style.
+ * @returns {ToleranceItem[][][]} Rows and cells without content are left out.
  * @throws {Error} When something in it is not known.
  */
-export function ParseTolerance(content) {
+export function ParseTolerance(content, fontName = null) {
     const rows = [[[]]]
-    const fonts = [false]
+    const fonts = [fontName]
     let text = ""
 
     function Cell() {
@@ -84,8 +85,8 @@ export function ParseTolerance(content) {
                 if (/f/i.test(code)) {
                     FinishText()
                     const name = rest.slice(2, end).split("|")[0].trim()
-                    fonts[fonts.length - 1] = IsSymbolFont(name)
-                    if (!fonts.at(-1) && /gdt/i.test(name)) {
+                    fonts[fonts.length - 1] = name
+                    if (!IsSymbolFont(name) && /gdt/i.test(name)) {
                         throw new Error(`Unknown font of tolerance symbols: ${name}`)
                     }
                 }
@@ -93,14 +94,19 @@ export function ParseTolerance(content) {
             } else {
                 throw new Error(`Unknown format code in a tolerance: ${code}`)
             }
-        } else if (fonts.at(-1) && c >= "a" && c <= "z") {
-            FinishText()
-            if (!symbols.has(c)) {
+        } else if (/^%%[a-z%]/i.test(rest)) {
+            text += rest.slice(0, 3)
+            i += 2
+        } else {
+            const shown = EncodeSymbols(c, fonts.at(-1))
+            if (shown.codePointAt(0) <= 0xffff) {
+                text += shown
+            } else if (IsSymbolFont(fonts.at(-1)) && symbols.has(c)) {
+                FinishText()
+                Cell().push({symbol: c})
+            } else {
                 throw new Error(`Unknown tolerance symbol: ${c}`)
             }
-            Cell().push({symbol: c})
-        } else {
-            text += c
         }
     }
     FinishText()
@@ -110,10 +116,12 @@ export function ParseTolerance(content) {
 }
 
 /** @param {string} content
+ * @param {?string} fontName Font of its style.
  * @returns {string[]} The texts it shows, which are drawn with a font.
  */
-export function GetToleranceTexts(content) {
-    return ParseTolerance(content).flat(2).filter(item => item.text).map(item => item.text)
+export function GetToleranceTexts(content, fontName) {
+    return ParseTolerance(content, fontName).flat(2).filter(item => item.text)
+        .map(item => item.text)
 }
 
 /** Lay a feature control frame out, for a text height of 1 and with zero in the insertion point,
@@ -123,13 +131,14 @@ export function GetToleranceTexts(content) {
  *
  * @param {string} content Content of the TOLERANCE entity.
  * @param {function(string): number} GetTextWidth
+ * @param {?string} fontName Font of its style.
  * @returns {{frame: number[][][], lines: number[][][], areas: number[][][],
  *  texts: Array<{text: string, x: number, y: number}>}} The frame and the symbols as points of
  *  polylines, and the arrowheads of symbols as points of triangles. A text is placed by the left
  *  end of the middle of its height.
  */
-export function LayOutTolerance(content, GetTextWidth) {
-    const rows = ParseTolerance(content)
+export function LayOutTolerance(content, GetTextWidth, fontName = null) {
+    const rows = ParseTolerance(content, fontName)
     const result = {frame: [], lines: [], areas: [], texts: []}
     const isShared = rows.length > 1 && rows[0].length > 1 && rows[1].length > 1 &&
         IsSameSymbol(rows[0][0], rows[1][0])

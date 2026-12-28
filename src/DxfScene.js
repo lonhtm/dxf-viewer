@@ -371,10 +371,11 @@ export class DxfScene {
         this.blockNames = new Map()
         /** Indexed by dimension style name, value is DIMSTYLE object from parsed DXF. */
         this.dimStyles = new Map()
-        this.dimStylesByUpperName = new Map()
         /** Indexed by variable name (without leading '$'). */
         this.vars = new Map()
         this.fontStyles = new Map()
+        /* The same, indexed by handle. */
+        this.fontStylesByHandle = new Map()
         /* Indexed by entity handle. */
         this.inserts = new Map()
         this.bounds = null
@@ -424,14 +425,16 @@ export class DxfScene {
 
         if (dxf.tables && dxf.tables.dimstyle) {
             for (const [, style] of Object.entries(dxf.tables.dimstyle.dimStyles)) {
-                this.dimStyles.set(style.name, style)
-                this.dimStylesByUpperName.set(style.name?.toUpperCase(), style)
+                this.dimStyles.set(style.name?.toUpperCase(), style)
             }
         }
 
         if (dxf.tables && dxf.tables.style) {
             for (const [, style] of Object.entries(dxf.tables.style.styles)) {
-                this.fontStyles.set(style.styleName, style)
+                this.fontStyles.set(style.styleName?.toUpperCase(), style)
+                if (style.handle !== undefined) {
+                    this.fontStylesByHandle.set(style.handle, style)
+                }
             }
         }
 
@@ -672,22 +675,18 @@ export class DxfScene {
                 return [this._GetShownText(entity)]
             }
             if (IsMultiLeader(entity)) {
-                const texts = Array.from(entity.attributes.values(),
-                                         text => ParseSpecialChars(text))
+                const texts = Array.from(this._GetMultiLeaderAttributes(entity),
+                                         ({template, text}) => this._GetShownText(template, text))
                 if (entity.text?.content) {
-                    texts.push(...GetTexts({type: "MTEXT", text: entity.text.content}))
+                    texts.push(...this._ParseMText(entity.text, entity.text.content).GetText())
                 }
                 return texts
             }
             if (entity.type === "MTEXT") {
-                const parser = new MTextFormatParser(this._GetEntityTextStyle(entity)?.font)
-                parser.Parse(ParseSpecialChars(entity.text))
-                //XXX formatted MTEXT may specify some fonts explicitly, which is only supported for
-                // the font of the drawing symbols
-                return Array.from(parser.GetText())
+                return Array.from(this._ParseMText(entity, entity.text).GetText())
             }
             if (entity.type === "TOLERANCE") {
-                return GetToleranceTexts(entity.text)
+                return GetToleranceTexts(entity.text, this._GetTextFont(entity))
             }
             /* DIMENSION. No block context: this pre-scan only wants the texts, and resolved colors
              * are discarded with the rest of the dimension. Whether the geometry is renderable is
@@ -1538,8 +1537,7 @@ export class DxfScene {
         const color = this._GetEntityColor(entity, blockCtx)
         const style = this._GetEntityTextStyle(entity)
         const fixedHeight = style?.fixedTextHeight === 0 ? null : style?.fixedTextHeight
-        const parser = new MTextFormatParser(style?.font)
-        parser.Parse(ParseSpecialChars(entity.text))
+        const parser = this._ParseMText(entity, entity.text)
 
         let position = entity.position
         let rotation = entity.rotation
@@ -1610,7 +1608,7 @@ export class DxfScene {
 
         let style = null
         if (entity.hasOwnProperty("styleName")) {
-            style = this.dimStyles.get(entity.styleName)
+            style = this.dimStyles.get(entity.styleName?.toUpperCase())
         }
 
         /* The definition points are in WCS while the layout is made in the dimension's OCS, like
@@ -1626,6 +1624,7 @@ export class DxfScene {
             isAligned: type == 1,
             angle: entity.angle,
             text: entity.text,
+            FormatText: text => this._ParseMText(entity, text).GetLine(),
             textAnchor: entity.middleOfText ? new Vector2().copy(entity.middleOfText) : null,
             textRotation: entity.textRotation
 
@@ -1935,7 +1934,8 @@ export class DxfScene {
     }
 
     *_DecomposeTolerance(entity, blockCtx) {
-        if (!this.textRenderer.canRender && GetToleranceTexts(entity.text).length > 0) {
+        const font = this._GetTextFont(entity)
+        if (!this.textRenderer.canRender && GetToleranceTexts(entity.text, font).length > 0) {
             /* A frame must not be shown without its values. */
             return
         }
@@ -1948,7 +1948,8 @@ export class DxfScene {
             (this._GetAnnotationStyleValue("DIMSCALE", entity) || 1)
 
         const layout = LayOutTolerance(
-            entity.text, text => this.textRenderer.GetLineWidth(text, size) / size)
+            entity.text, text => this.textRenderer.GetLineWidth(text, size) / size,
+            font)
         const transform = this._GetToleranceTransform(entity)
         const PlaceLine = (points, color) => new Entity({
             type: Entity.Type.POLYLINE,
@@ -2148,6 +2149,7 @@ export class DxfScene {
         if (entity.text?.content && entity.text.position && this.textRenderer.canRender) {
             const text = Array.from(this._DecomposeMText({
                 text: entity.text.content,
+                styleHandle: entity.text.styleHandle,
                 layer: entity.layer,
                 color: this._ResolveRawColor(entity.text.color, entity, blockCtx),
                 position: entity.text.position,
@@ -2251,6 +2253,18 @@ export class DxfScene {
         return inserts
     }
 
+    /** @param {object} entity Raw DXF MULTILEADER entity.
+     * @returns {Array<{template: object, text: string}>} Values it gives to the attributes of its
+     *  block, each with the ATTDEF it stands in for.
+     */
+    _GetMultiLeaderAttributes(entity) {
+        const block = this.blocks.get(this.blockNames.get(entity.block?.handle))
+        return (block?.data.entities ?? [])
+            .filter(({type, hidden}) => type === "ATTDEF" && !hidden)
+            .map(template => ({template, text: entity.attributes.get(template.handle)}))
+            .filter(({text}) => text)
+    }
+
     /** Render the values a multileader gives to the attributes of its block, such as the number in
      * a balloon. The block has a template for each.
      */
@@ -2262,16 +2276,12 @@ export class DxfScene {
         }
         const insert = this._GetMultiLeaderInserts(entity, blockCtx).at(-1)
         const transform = block.DefinitionContext().GetInsertionTransform(insert)
-        for (const template of block.data.entities ?? []) {
-            const text = entity.attributes.get(template.handle)
-            if (template.type !== "ATTDEF" || !text || template.hidden) {
-                continue
-            }
+        for (const {template, text} of this._GetMultiLeaderAttributes(entity)) {
             const isLayerOfInsert = IsInheritedLayer(template.layer)
             const isColorOfInsert = template.colorIndex === 0
             const owner = isLayerOfInsert ? {...template, layer: entity.layer} : template
             for (const glyph of this.textRenderer.Render({
-                text: this._GetShownText({text, textStyle: template.textStyle}),
+                text: this._GetShownText(template, text),
                 fontSize: template.textHeight ?? 1,
                 startPos: template.startPoint,
                 endPos: template.endPoint,
@@ -2965,7 +2975,7 @@ export class DxfScene {
         if (override !== undefined) {
             return override
         }
-        const style = this.dimStylesByUpperName.get(entity.styleName?.toUpperCase())
+        const style = this.dimStyles.get(entity.styleName?.toUpperCase())
         return style?.[valueName] ?? OMITTED_DIM_STYLE_VALUES[valueName]
     }
 
@@ -3690,20 +3700,53 @@ export class DxfScene {
         return blockCtx ? null : "0"
     }
 
-    /** @param {object} entity Raw DXF TEXT, ATTRIB or ATTDEF entity.
-     * @returns {string} Its text with special characters and symbols resolved.
+    /** The one place which knows the font of a text, as far as it matters: whether it is one of
+     * drawing symbols. A format code in the text itself may name another one.
+     *
+     * @param {object} entity Raw DXF entity, or the part of one which names the style of its text.
+     * @returns {?string} Name of the font file, null when it is not known.
      */
-    _GetShownText(entity) {
-        const font = this._GetEntityTextStyle(entity)?.font
-        return EncodeSymbols(ParseSpecialChars(entity.text), font)
+    _GetTextFont(entity) {
+        if (entity.type === "TOLERANCE" || IsDimension(entity)) {
+            const handle = this._GetAnnotationStyleValue("DIMTXSTY", entity)
+            return (this.fontStylesByHandle.get(handle) ?? this._GetFontStyle())?.font ?? null
+        }
+        return (this._GetEntityTextStyle(entity) ?? this._GetFontStyle())?.font ?? null
+    }
+
+    /** @param {object} entity Raw DXF TEXT, ATTRIB or ATTDEF entity.
+     * @param {string} text Its text, or the one it is the template for.
+     * @returns {string} The text with special characters and symbols resolved.
+     */
+    _GetShownText(entity, text = entity.text) {
+        return EncodeSymbols(ParseSpecialChars(text), this._GetTextFont(entity))
+    }
+
+    /** @param {object} entity What _GetTextFont() takes.
+     * @param {string} text Text with format codes.
+     * @returns {MTextFormatParser} It has special characters and symbols resolved.
+     */
+    _ParseMText(entity, text) {
+        const parser = new MTextFormatParser(this._GetTextFont(entity))
+        parser.Parse(ParseSpecialChars(text))
+        return parser
+    }
+
+    /** @param {string} name In any case. By default the one a text has which names no style.
+     * @returns {?object} Text style record from the STYLE table.
+     */
+    _GetFontStyle(name = "STANDARD") {
+        return this.fontStyles.get(name.toUpperCase()) ?? null
     }
 
     /** @returns {?object} Text style record from the STYLE table, null if the entity names
      *  none or it is not found.
      */
     _GetEntityTextStyle(entity) {
-        /* Attributes hold it by another name. */
-        return this.fontStyles.get(entity.styleName ?? entity.textStyle) ?? null
+        /* An attribute and a multileader hold it in ways of their own. */
+        const name = entity.styleName ?? entity.textStyle
+        return this.fontStylesByHandle.get(entity.styleHandle) ??
+            (name === undefined ? null : this._GetFontStyle(name))
     }
 
     /** The OCS Z of the plane a DIMENSION lies in. The text midpoint is in OCS and carries it,
