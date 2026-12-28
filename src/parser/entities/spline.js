@@ -70,6 +70,15 @@ EntityParser.prototype.parseEntity = function(scanner, curr) {
         case 74:
             entity.numberOfFitPoints = curr.value
             break
+        case 100:
+            if (curr.value === "AcDbHelix") {
+                /* The parameters of a HELIX, which reuse the codes of the spline before them. */
+                do {
+                    curr = scanner.next()
+                } while (curr.code !== 0)
+                scanner.rewind()
+            }
+            break
         case 210:
             entity.extrusionDirection = helpers.parsePoint(scanner)
             break

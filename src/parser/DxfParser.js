@@ -59,6 +59,8 @@ function registerDefaultEntityHandlers(dxfParser) {
     // The same entity by another name, from the time of plotters
     dxfParser._entityHandlers.TRACE = dxfParser._entityHandlers.SOLID
     dxfParser.registerEntityHandler(Spline)
+    // A spline which knows the parameters it was made with
+    dxfParser._entityHandlers.HELIX = dxfParser._entityHandlers.SPLINE
     dxfParser.registerEntityHandler(Text)
     dxfParser.registerEntityHandler(Tolerance)
     dxfParser.registerEntityHandler(Hatch)

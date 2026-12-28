@@ -641,6 +641,7 @@ export class DxfScene {
         case "POINT":
             renderEntities = this._DecomposePoint(entity, blockCtx)
             break
+        case "HELIX":
         case "SPLINE":
             renderEntities = this._DecomposeSpline(entity, blockCtx)
             break
