@@ -11,6 +11,7 @@ import {MTextFormatParser} from "./MTextFormatParser.js"
 import dimStyleCodes from "./parser/DimStyleCodes.js"
 import {LinearDimension} from "./LinearDimension.js"
 import {GetArrowHeadShape} from "./ArrowHead.js"
+import {GetToleranceTexts, LayOutTolerance} from "./Tolerance.js"
 import colorTable from "./parser/AutoCadColorIndex.js"
 import {HatchCalculator, HatchStyle} from "./HatchCalculator.js"
 import {LookupPattern, Pattern} from "./Pattern.js"
@@ -450,7 +451,7 @@ export class DxfScene {
         function IsTextEntity(entity) {
             return entity.type === "TEXT" || entity.type === "MTEXT" ||
                    entity.type === "DIMENSION" || entity.type === "ATTDEF" ||
-                   entity.type === "ATTRIB"
+                   entity.type === "ATTRIB" || entity.type === "TOLERANCE"
         }
 
         /** @returns {string[]} The strings a text entity renders. */
@@ -463,6 +464,9 @@ export class DxfScene {
                 parser.Parse(entity.text)
                 //XXX formatted MTEXT may specify some fonts explicitly, this is not yet supported
                 return Array.from(parser.GetText(), text => ParseSpecialChars(text))
+            }
+            if (entity.type === "TOLERANCE") {
+                return GetToleranceTexts(entity.text)
             }
             /* DIMENSION. No block context: this pre-scan only wants the texts, and resolved colors
              * are discarded with the rest of the dimension. Whether the geometry is renderable is
@@ -604,6 +608,9 @@ export class DxfScene {
             break
         case "LEADER":
             renderEntities = this._DecomposeLeader(entity, blockCtx)
+            break
+        case "TOLERANCE":
+            renderEntities = this._DecomposeTolerance(entity, blockCtx)
             break
         default:
             console.log("Unhandled entity type: " + entity.type)
@@ -1676,6 +1683,73 @@ export class DxfScene {
             const [x, y] = InterpolateBSpline(i / subdivisions, degree, controlPoints, knots)
             return {x, y}
         })
+    }
+
+    *_DecomposeTolerance(entity, blockCtx) {
+        if (!this.textRenderer.canRender && GetToleranceTexts(entity.text).length > 0) {
+            /* A frame must not be shown without its values. */
+            return
+        }
+        const layer = this._GetEntityLayer(entity, blockCtx)
+        const GetColor = name => this._ResolveDimStyleColor(
+            this._GetAnnotationStyleValue(name, entity), entity, blockCtx)
+        const frameColor = GetColor("DIMCLRD")
+        const color = GetColor("DIMCLRT")
+        const size = this._GetAnnotationStyleValue("DIMTXT", entity) *
+            (this._GetAnnotationStyleValue("DIMSCALE", entity) || 1)
+
+        const layout = LayOutTolerance(
+            entity.text, text => this.textRenderer.GetLineWidth(text, size) / size)
+        const transform = this._GetToleranceTransform(entity)
+        const PlaceLine = (points, color) => new Entity({
+            type: Entity.Type.POLYLINE,
+            vertices: TransformVertices(points.map(([x, y]) => ({x: x * size, y: y * size})),
+                                        transform),
+            layer, color
+        })
+        for (const points of layout.frame) {
+            yield PlaceLine(points, frameColor)
+        }
+        for (const points of layout.lines) {
+            yield PlaceLine(points, color)
+        }
+        for (const points of layout.areas) {
+            const {vertices} = PlaceLine(points, color)
+            yield new Entity({
+                type: Entity.Type.TRIANGLES, vertices, indices: [0, 1, 2], layer, color
+            })
+        }
+        for (const {text, x, y} of layout.texts) {
+            for (const glyph of this.textRenderer.Render({
+                text,
+                fontSize: size,
+                startPos: {x: x * size, y: (y - 0.5) * size},
+                hAlign: HAlign.LEFT,
+                vAlign: VAlign.BASELINE,
+                color, layer
+            })) {
+                glyph.vertices = TransformVertices(glyph.vertices, transform)
+                yield glyph
+            }
+        }
+    }
+
+    /** @param {object} entity Raw DXF TOLERANCE entity. Its position and direction are in WCS.
+     * @returns {Matrix3} Transform of its plane, with X along the frame, to WCS XY.
+     */
+    _GetToleranceTransform(entity) {
+        CheckFinitePoint(entity.position, "insertion point")
+        const xAxis = new Vector3(entity.direction?.x ?? 1, entity.direction?.y ?? 0,
+                                  entity.direction?.z ?? 0)
+        if (xAxis.lengthSq() === 0) {
+            xAxis.set(1, 0, 0)
+        }
+        xAxis.normalize()
+        const zAxis = OcsBasis(entity.extrusionDirection)?.az ?? new Vector3(0, 0, 1)
+        const yAxis = new Vector3().crossVectors(zAxis, xAxis)
+        return new Matrix3().set(xAxis.x, yAxis.x, entity.position.x,
+                                 xAxis.y, yAxis.y, entity.position.y,
+                                 0, 0, 1)
     }
 
     /** Get the blocks an entity shows without being an INSERT.
