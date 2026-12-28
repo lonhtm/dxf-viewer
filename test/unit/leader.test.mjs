@@ -191,6 +191,14 @@ test("a malformed leader is skipped, and the rest of the drawing is there", asyn
     }
 })
 
+test("a leader which can not be read is reported by the layer it is on", async () => {
+    for (const [layer, expected] of [["0", 1], ["RED", 1], ["OFF", 0]]) {
+        const {scene} = await Build(`0 LEADER 8 ${layer} 71 1 10 0 20 0 10 5`,
+                                    {sceneOptions: {hidingLayerStates: ["off"]}})
+        assert.strictEqual(scene.numEntitiesSkipped, expected, layer)
+    }
+})
+
 test("a splined leader with very many points takes no time to speak of", async () => {
     await CheckLinearTime(async size => {
         const points = Array.from({length: size}, (_, i) => [i, i % 2])

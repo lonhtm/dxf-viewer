@@ -205,7 +205,9 @@ for (const [name, groups, expected] of [
      `16 3 26 -3 36 3 46 ${TURNED} ${Matrix([0, 3], [3, 0])}`, [[10, 23], [16, 20]]],
     ["the matrix is used where scale and rotation are missing",
      Matrix([0, 3], [3, 0]), [[10, 23], [16, 20]]],
-    ["the scale alone is enough", "16 3 26 3 36 3", [[13, 20], [10, 26]]]
+    ["the scale alone is enough", `16 3 26 3 36 3 ${Matrix([0, 1], [-1, 0])}`,
+     [[13, 20], [10, 26]]],
+    ["the rotation alone is enough", `46 ${TURNED} ${Matrix([3, 0], [0, 3])}`, [[10, 21], [8, 20]]]
 ]) {
     test(`a balloon: ${name}`, async () => {
         const {primitives} = await Build(MultiLeader({context: Block(groups)}), {blocks: CORNER})
@@ -253,6 +255,19 @@ test("the value in a balloon is hidden by its layer, as the rest of the block is
         const {primitives} = await Build(leader, {blocks, sceneOptions: options})
         assert.strictEqual(Triangles(primitives).length > 0, isShown, `${layer} ${leaderLayer}`)
         assert.strictEqual(Lines(primitives).length, 1, "the rest of the block")
+    }
+})
+
+test("the value in a balloon has the layer of the multileader for layer 0", async () => {
+    const blocks = BALLOON.replace("0 ATTDEF 5 A5 8 0 62 0", "0 ATTDEF 5 A5 8 0")
+    for (const [layer, expected] of [["RED", 0xff0000], ["0", 0xffffff]]) {
+        const {primitives} = await Build(MultiLeader({
+            layer, context: Block("16 1 26 1 36 1 46 0"),
+            groups: "170 1 291 1 330 A5 177 1 44 0 302 AB"
+        }), {blocks})
+        const colors = primitives.filter(({vertices}) => vertices.length === 3)
+            .map(({color}) => color)
+        assert.deepStrictEqual([...new Set(colors)], [expected], layer)
     }
 })
 

@@ -42,6 +42,14 @@ test("inserts in inserts end", async () => {
     await CheckLimited(Insert("B9"), Block("B0", LINE) + blocks.join(" "))
 })
 
+test("each entity of a block counts", async () => {
+    const DrawGrid = size => Build(Insert("A"), {
+        blocks: Block("PART", Array(size).fill(LINE).join(" ")) + Block("A", Grid("PART", 300, 200))
+    })
+    assert.strictEqual((await DrawGrid(1)).scene.numEntitiesSkipped, 0)
+    assert.strictEqual((await DrawGrid(10)).scene.numEntitiesSkipped, 1)
+})
+
 test("a drawing may insert blocks as often as it likes", async () => {
     const {scene} = await Build(Array(20000).fill(Insert("A")).join(" "),
                                 {blocks: Block("ONE", LINE) + Block("A", Insert("ONE"))})
