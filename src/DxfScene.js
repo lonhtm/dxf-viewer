@@ -68,7 +68,7 @@ const ENDLESS_LINE_TOLERANCE = 1e-9
 /** Entities which inserts in blocks, and grids, may add to a drawing. */
 const MAX_COPIES = 500000
 /** Points which smooth curves may add between the ones they are given, all of them together. */
-const MAX_CURVE_POINTS = 500000
+const MAX_CURVE_POINTS = 2000000
 
 /** Dash patterns of the common line types, used when the LTYPE table lacks the one an entity or
  * its layer names. In drawing units, for a line type scale of 1. A positive element is a dash, a
@@ -397,6 +397,12 @@ export class DxfScene {
         this.numCopies = 0
         /** Points of smooth curves, see _GetSubdivisions(). */
         this.numCurvePoints = 0
+        /* Curves which got fewer points than they need. */
+        this.coarseCurves = new Set()
+        /* Smooth lines of the leader which is being drawn. */
+        this.leaderPaths = new Map()
+        /* True while leaders are laid out only to see which blocks they use. */
+        this.isScanning = false
     }
 
     /** Build the scene from the provided parsed DXF.
@@ -468,6 +474,7 @@ export class DxfScene {
         await this._FetchFonts(dxf)
 
         /* Scan all entities to analyze block usage statistics. */
+        this.isScanning = true
         for (const entity of dxf.entities) {
             if (!this._FilterEntity(entity)) {
                 continue
@@ -498,10 +505,10 @@ export class DxfScene {
             }
         }
 
-        /* Nothing has been drawn yet: leaders were laid out only to see which blocks they use. */
-        this.numCurvePoints = 0
+        this.isScanning = false
 
         for (const block of this.blocks.values()) {
+            const totals = this._GetTotals()
             if (block.data.hasOwnProperty("entities")) {
                 const blockCtx = block.DefinitionContext()
                 for (const entity of block.data.entities) {
@@ -510,6 +517,12 @@ export class DxfScene {
                     }
                     this._ProcessDxfEntity(entity, blockCtx)
                 }
+            }
+            if (block.useCount === 0) {
+                /* It is not to be seen by itself. In another block it is drawn, and counted, as a
+                 * part of that one.
+                 */
+                this._SetTotals(totals)
             }
             if (block.SetFlatten()) {
                 this.numBlocksFlattened++
@@ -770,6 +783,7 @@ export class DxfScene {
      */
     _ProcessDxfEntity(entity, blockCtx = null) {
         let renderEntities
+        this.leaderPaths.clear()
         try {
             renderEntities = this._DecomposeDxfEntity(entity, blockCtx)
         } catch (error) {
@@ -1854,7 +1868,7 @@ export class DxfScene {
         const endDirection = {x: direction.x * sign, y: direction.y * sign}
 
         const path = entity.isSpline ?
-            this._InterpolateLeader(points, hasText ? endDirection : null) : points
+            this._InterpolateLeader(entity, entity, points, hasText ? endDirection : null) : points
         if (hasText && GetStyle("DIMTAD") > 0 && entity.annotationWidth > 0) {
             /* The text stands on the line, which goes on under it. */
             const end = path[path.length - 1]
@@ -1932,31 +1946,61 @@ export class DxfScene {
         }
     }
 
-    /** @param {Array<{x: number, y: number}>} points
+    /** @param {object} entity Raw DXF LEADER or MULTILEADER entity.
+     * @param {object} line The one of its lines which is laid out, or the entity itself.
+     * @param {Array<{x: number, y: number}>} points
      * @param {?{x: number, y: number}} endDirection Direction the curve ends in, by default the one
      *  of the last segment.
      * @returns {Array<{x: number, y: number}>}
      */
-    _InterpolateLeader(points, endDirection) {
+    _InterpolateLeader(entity, line, points, endDirection) {
         const Direction = (a, b) => ({x: b.x - a.x, y: b.y - a.y})
         const n = points.length
         points.forEach(p => CheckFinitePoint(p, "leader vertex"))
-        return InterpolateFitPoints(
-            points, Direction(points[0], points[1]),
-            endDirection ?? Direction(points[n - 2], points[n - 1]),
-            this._GetSubdivisions(n, LEADER_SPLINE_SUBDIVISION)
-        ).map(([x, y]) => ({x, y}))
+        if (this.isScanning) {
+            return points
+        }
+        /* A leader is laid out for its lines and once more for its blocks. */
+        if (!this.leaderPaths.has(line)) {
+            this.leaderPaths.set(line, InterpolateFitPoints(
+                points, Direction(points[0], points[1]),
+                endDirection ?? Direction(points[n - 2], points[n - 1]),
+                this._GetSubdivisions(entity, n, LEADER_SPLINE_SUBDIVISION)))
+        }
+        return this.leaderPaths.get(line).map(([x, y]) => ({x, y}))
     }
 
-    /** @param {number} numPoints Points a curve is given.
+    /** @param {object} entity Raw DXF entity of a curve.
+     * @param {number} numPoints Points it is given.
      * @param {number} wanted Segments between two of them for a smooth one.
      * @returns {number} Less when the curves of the drawing have used up what there is for them.
+     *  Such a one counts as skipped, since it is not shown as it should be.
      */
-    _GetSubdivisions(numPoints, wanted) {
+    _GetSubdivisions(entity, numPoints, wanted) {
         const left = Math.floor((MAX_CURVE_POINTS - this.numCurvePoints) / numPoints)
         const subdivisions = Math.min(Math.max(left, 1), wanted)
         this.numCurvePoints += numPoints * subdivisions
+        if (subdivisions < wanted && !this.coarseCurves.has(entity)) {
+            if (this.coarseCurves.size === 0) {
+                console.warn("Curves drawn with fewer points than they need, the first is " +
+                             `${entity.type} ${entity.handle}`)
+            }
+            this.coarseCurves.add(entity)
+            this.numEntitiesSkipped++
+        }
         return subdivisions
+    }
+
+    /** @returns {object} What the entities drawn so far have used up and left out. */
+    _GetTotals() {
+        const {numCurvePoints, numCopies, numEntitiesSkipped, coarseCurves} = this
+        return {numCurvePoints, numCopies, numEntitiesSkipped, coarseCurves: [...coarseCurves]}
+    }
+
+    /** @param {object} totals What _GetTotals() returned before what is not to be counted. */
+    _SetTotals({coarseCurves, ...totals}) {
+        Object.assign(this, totals)
+        this.coarseCurves = new Set(coarseCurves)
     }
 
     *_DecomposeTolerance(entity, blockCtx) {
@@ -2241,7 +2285,8 @@ export class DxfScene {
                                                    entity.context.arrowHeadSize)
                 const color = IsRawByBlock(line.color) ? entity.leaderColor : line.color
                 const segments = isSpline ?
-                    [this._InterpolateLeader(points, entity.text ? direction : null)] :
+                    [this._InterpolateLeader(entity, line, points,
+                                             entity.text ? direction : null)] :
                     SplitByBreaks(points, line.breaks)
                 result.push({segments, arrow, color})
             }
@@ -3544,7 +3589,7 @@ export class DxfScene {
         const layer = this._GetEntityLayer(entity, blockCtx)
         const lineType = this._GetLineType(entity, null, blockCtx)
         if (!entity.controlPoints) {
-            const subdivisions = this._GetSubdivisions(entity.fitPoints?.length ?? 1,
+            const subdivisions = this._GetSubdivisions(entity, entity.fitPoints?.length ?? 1,
                                                        FIT_SPLINE_SUBDIVISION)
             const closed = entity.closed ?
                 InterpolateClosedFitPoints(entity.fitPoints, subdivisions) : null
