@@ -673,6 +673,14 @@ export class DxfScene {
         case "TOLERANCE":
             renderEntities = this._DecomposeTolerance(entity, blockCtx)
             break
+        case "ACAD_TABLE":
+            if (this._GetImpliedInserts(entity).length === 0) {
+                throw new Error("Table without the block which shows it")
+            }
+            for (const insert of this._GetImpliedInserts(entity)) {
+                this._ProcessInsert(insert, blockCtx)
+            }
+            return []
         case "MLEADER":
         case "MULTILEADER":
             renderEntities = this._DecomposeMultiLeader(entity, blockCtx)
@@ -1824,6 +1832,15 @@ export class DxfScene {
     _GetImpliedInserts(entity) {
         if (IsMultiLeader(entity)) {
             return this._GetMultiLeaderInserts(entity)
+        }
+        if (entity.type === "ACAD_TABLE") {
+            /* The program which wrote the file has laid the table out in a block. */
+            const {block, position, direction, extrusionDirection, layer} = entity
+            return this.blocks.has(block) && position ? [{
+                type: "INSERT", name: block, position, extrusionDirection, layer,
+                rotation: direction ? Math.atan2(direction.y, direction.x) * 180 / Math.PI : 0,
+                color: entity.color, colorIndex: entity.colorIndex
+            }] : []
         }
         if (entity.type !== "LEADER") {
             return []

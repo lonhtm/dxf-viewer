@@ -4,6 +4,7 @@ import AUTO_CAD_COLOR_INDEX from "./AutoCadColorIndex.js"
 import Face from "./entities/3dface.js"
 import Arc from "./entities/arc.js"
 import AttDef from "./entities/attdef.js"
+import AcadTable from "./entities/acad-table.js"
 import Attribute from "./entities/attribute.js"
 import Circle from "./entities/circle.js"
 import Dimension from "./entities/dimension.js"
@@ -39,6 +40,7 @@ function registerDefaultEntityHandlers(dxfParser) {
     dxfParser.registerEntityHandler(Arc)
     dxfParser.registerEntityHandler(AttDef)
     dxfParser.registerEntityHandler(Attribute)
+    dxfParser.registerEntityHandler(AcadTable)
     dxfParser.registerEntityHandler(Circle)
     dxfParser.registerEntityHandler(Dimension)
     dxfParser.registerEntityHandler(Ellipse)
