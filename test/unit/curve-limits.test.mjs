@@ -24,7 +24,7 @@ test("the smooth curves of a drawing share a number of points", async () => {
     for (const curve of curves) {
         const {scene, primitives} = await Build(curve)
         assert.strictEqual(scene.numEntitiesSkipped, 0)
-        assert.ok(CountPoints(primitives) < 700000, `${CountPoints(primitives)} points`)
+        assert.ok(CountPoints(primitives) < 560000, `${CountPoints(primitives)} points`)
     }
 })
 
