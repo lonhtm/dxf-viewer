@@ -352,11 +352,20 @@ export class DxfScene {
         }
         console.log(`${this.numBlocksFlattened} blocks flattened`)
 
+        const endlessLines = []
         for (const entity of dxf.entities) {
             if (!this._FilterEntity(entity)) {
                 this.numEntitiesFiltered++
                 continue
             }
+            if (entity.type === "XLINE" || entity.type === "RAY") {
+                endlessLines.push(entity)
+                continue
+            }
+            this._ProcessDxfEntity(entity)
+        }
+        /* They go as far as everything else does, which is known only now. */
+        for (const entity of endlessLines) {
             this._ProcessDxfEntity(entity)
         }
         console.log(`${this.numEntitiesFiltered} entities filtered`)
@@ -685,6 +694,10 @@ export class DxfScene {
                 this._ProcessInsert(insert, blockCtx)
             }
             return []
+        case "RAY":
+        case "XLINE":
+            renderEntities = this._DecomposeEndlessLine(entity, blockCtx)
+            break
         case "MESH":
             renderEntities = this._DecomposeMesh(entity, blockCtx)
             break
@@ -1833,6 +1846,46 @@ export class DxfScene {
         return new Matrix3().set(xAxis.x, yAxis.x, entity.position.x,
                                  xAxis.y, yAxis.y, entity.position.y,
                                  0, 0, 1)
+    }
+
+    /** A line without an end, or without a start either, cut to the bounds of the drawing. In a
+     * block there are none to cut it to, and it is left out.
+     */
+    *_DecomposeEndlessLine(entity, blockCtx) {
+        const {position, direction, type} = entity
+        if (blockCtx || !this.bounds || !position || !direction) {
+            return
+        }
+        let start = type === "RAY" ? 0 : -Infinity
+        let end = Infinity
+        for (const [axis, min, max] of [["x", this.bounds.minX, this.bounds.maxX],
+                                        ["y", this.bounds.minY, this.bounds.maxY]]) {
+            if (direction[axis] === 0) {
+                if (position[axis] < min || position[axis] > max) {
+                    return
+                }
+                continue
+            }
+            const a = (min - position[axis]) / direction[axis]
+            const b = (max - position[axis]) / direction[axis]
+            start = Math.max(start, Math.min(a, b))
+            end = Math.min(end, Math.max(a, b))
+        }
+        if (!(start < end) || end === Infinity) {
+            return
+        }
+        yield new Entity({
+            type: Entity.Type.LINE_SEGMENTS,
+            vertices: [start, end].map(t => ({
+                x: Math.min(Math.max(position.x + direction.x * t, this.bounds.minX),
+                            this.bounds.maxX),
+                y: Math.min(Math.max(position.y + direction.y * t, this.bounds.minY),
+                            this.bounds.maxY)
+            })),
+            layer: this._GetEntityLayer(entity, blockCtx),
+            color: this._GetEntityColor(entity, blockCtx),
+            lineType: this._GetLineType(entity, null, blockCtx)
+        })
     }
 
     /** The edges of the mesh as it is stored. A smooth one is shown by a CAD program with each face

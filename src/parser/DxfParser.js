@@ -24,6 +24,7 @@ import Spline from "./entities/spline.js"
 import Text from "./entities/text.js"
 import Tolerance from "./entities/tolerance.js"
 import Hatch from "./entities/hatch.js"
+import XLine from "./entities/xline.js"
 import dimStyleCodes from "./DimStyleCodes.js"
 //import Vertex from "./entities/.js";
 
@@ -66,6 +67,8 @@ function registerDefaultEntityHandlers(dxfParser) {
     dxfParser.registerEntityHandler(Text)
     dxfParser.registerEntityHandler(Tolerance)
     dxfParser.registerEntityHandler(Hatch)
+    dxfParser.registerEntityHandler(XLine)
+    dxfParser._entityHandlers.RAY = dxfParser._entityHandlers.XLINE
     //dxfParser.registerEntityHandler(require('./entities/vertex'));
 }
 
