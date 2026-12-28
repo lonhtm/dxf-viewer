@@ -27,6 +27,7 @@ const codes = new Map([
     [7, "DIMBLK2"],
     [75, "DIMSE1"],
     [76, "DIMSE2"],
+    [77, "DIMTAD"],
     [78, "DIMZIN"],
     /* The arrowhead block variables above name their block directly, which the specification marks
      * obsolete; since R2000 the same three variables carry the handle of the referenced BLOCK
@@ -34,6 +35,7 @@ const codes = new Map([
      * into names by resolveDimStyleBlocks() once the whole file is read, because the BLOCKS section
      * may follow the TABLES section.
      */
+    [341, "DIMLDRBLK_handle"],
     [342, "DIMBLK_handle"],
     [343, "DIMBLK1_handle"],
     [344, "DIMBLK2_handle"]

@@ -10,6 +10,7 @@ import {RBTree} from "./RBTree.js"
 import {MTextFormatParser} from "./MTextFormatParser.js"
 import dimStyleCodes from "./parser/DimStyleCodes.js"
 import {LinearDimension} from "./LinearDimension.js"
+import {GetArrowHeadShape} from "./ArrowHead.js"
 import colorTable from "./parser/AutoCadColorIndex.js"
 import {HatchCalculator, HatchStyle} from "./HatchCalculator.js"
 import {LookupPattern, Pattern} from "./Pattern.js"
@@ -28,6 +29,8 @@ const BLOCK_FLATTENING_VERTICES_THRESHOLD = 1024
 const SPLINE_SUBDIVISION = 4
 /** Segments between two fit points of a closed spline. */
 const CLOSED_SPLINE_SUBDIVISION = 16
+/** Segments between two vertices of a leader drawn as a spline. */
+const LEADER_SPLINE_SUBDIVISION = 16
 /** Limit hatch lines number to some reasonable value to mitigate hanging and out-of-memory issues
  * on bad files.
  */
@@ -109,6 +112,13 @@ function CheckFinitePoint(v, what) {
     }
 }
 
+/** @param {Array<{x: number, y: number}>} points
+ * @returns {Array<{x: number, y: number}>} A copy without the points which repeat the one before.
+ */
+function DistinctNeighbours(points) {
+    return points.filter((p, i) => i === 0 || p.x !== points[i - 1].x || p.y !== points[i - 1].y)
+}
+
 /** @param {?string} layerName
  * @returns {boolean} True for the layer an entity of a block takes from the insert of the block.
  */
@@ -173,6 +183,8 @@ export class DxfScene {
         this.layers = new Map()
         /* Indexed by block name, value is Block. */
         this.blocks = new Map()
+        /* Block names, indexed by handle of the BLOCK_RECORD, which other records refer to. */
+        this.blockNames = new Map()
         /** Indexed by dimension style name, value is DIMSTYLE object from parsed DXF. */
         this.dimStyles = new Map()
         /** Indexed by variable name (without leading '$'). */
@@ -238,6 +250,9 @@ export class DxfScene {
         if (dxf.blocks) {
             for (const [, block] of Object.entries(dxf.blocks)) {
                 this.blocks.set(block.name, new Block(block))
+                if (block.ownerHandle !== undefined) {
+                    this.blockNames.set(block.ownerHandle, block.name)
+                }
             }
         }
 
@@ -263,6 +278,10 @@ export class DxfScene {
                     const insert = {name: entity.block, layer: entity.layer}
                     const block = this._GetInsertedBlock(insert)
                     block?.RegisterInsert(entity)
+                }
+            } else {
+                for (const insert of this._GetImpliedInserts(entity)) {
+                    this._GetInsertedBlock(insert)?.RegisterInsert(insert)
                 }
             }
         }
@@ -582,6 +601,9 @@ export class DxfScene {
             break
         case "HATCH":
             renderEntities = this._DecomposeHatch(entity, blockCtx)
+            break
+        case "LEADER":
+            renderEntities = this._DecomposeLeader(entity, blockCtx)
             break
         default:
             console.log("Unhandled entity type: " + entity.type)
@@ -1502,6 +1524,197 @@ export class DxfScene {
         return result
     }
 
+    *_DecomposeLeader(entity, blockCtx) {
+        const layout = this._GetLeaderLayout(entity)
+        if (!layout) {
+            return
+        }
+        const layer = this._GetEntityLayer(entity, blockCtx)
+        const color = this._ResolveDimStyleColor(this._GetLeaderColorIndex(entity), entity,
+                                                 blockCtx)
+        yield new Entity({
+            type: Entity.Type.POLYLINE,
+            vertices: layout.path,
+            layer, color,
+            lineType: this._GetLineType(entity, null, blockCtx)
+        })
+        if (layout.arrow?.shape) {
+            yield* this._GenerateArrowHead(layout.arrow, layer, color)
+        }
+        for (const insert of this._GetImpliedInserts(entity)) {
+            this._ProcessInsert(insert, blockCtx)
+        }
+    }
+
+    /** @param {object} entity Raw DXF LEADER entity.
+     * @returns {number} Color number of its lines, zero for BYBLOCK.
+     */
+    _GetLeaderColorIndex(entity) {
+        return this._GetAnnotationStyleValue("DIMCLRD", entity) || (entity.blockColorIndex ?? 0)
+    }
+
+    /** Geometry of a leader. The rules are the ones GDAL found AutoCAD to follow
+     * (`ogrdxf_leader.cpp`), since the specification says little about them.
+     *
+     * @param {object} entity Raw DXF LEADER entity.
+     * @returns {?{path: Array<{x: number, y: number}>, arrow: ?LeaderArrow}} Null when there is
+     *  nothing to draw.
+     */
+    _GetLeaderLayout(entity) {
+        const points = DistinctNeighbours(entity.vertices)
+        if (points.length < 2) {
+            return null
+        }
+        const GetStyle = name => this._GetAnnotationStyleValue(name, entity)
+        const hasText = entity.annotationType === 0
+        let scale = GetStyle("DIMSCALE")
+        if (scale === 0) {
+            /* An annotative leader has the scale of its text. */
+            scale = hasText && entity.annotationHeight > 0 && GetStyle("DIMTXT") > 0 ?
+                entity.annotationHeight / GetStyle("DIMTXT") : 1
+        }
+
+        const arrow = entity.hasArrowHead === false ? null :
+            this._PlaceArrowHead(points, GetStyle("DIMLDRBLK"), GetStyle("DIMASZ") * scale)
+
+        const direction = entity.horizontalDirection ?? {x: 1, y: 0}
+        const sign = entity.isHookLineReversed === false ? 1 : -1
+        const endDirection = {x: direction.x * sign, y: direction.y * sign}
+
+        const path = entity.isSpline ?
+            this._InterpolateLeader(points, hasText ? endDirection : null) : points
+        if (hasText && GetStyle("DIMTAD") > 0 && entity.annotationWidth > 0) {
+            /* The text stands on the line, which goes on under it. */
+            const end = path[path.length - 1]
+            const length = GetStyle("DIMGAP") * scale + entity.annotationWidth
+            path.push({
+                x: end.x + endDirection.x * length,
+                y: end.y + endDirection.y * length
+            })
+        }
+        return {path, arrow}
+    }
+
+    /** @typedef {object} LeaderArrow
+     * @property {{x: number, y: number}} position The point it marks.
+     * @property {number} angle Direction from that point along the leader, in radians.
+     * @property {number} size
+     * @property {?ArrowHeadShape} shape Null for a block of the drawing.
+     * @property {string} blockName
+     */
+
+    /** Place an arrowhead at the first point of a leader line, which is moved out of its way.
+     * @param {Array<{x: number, y: number}>} points
+     * @param {string} blockName
+     * @param {number} size
+     * @returns {?LeaderArrow} Null when there is no room for it on the first segment.
+     */
+    _PlaceArrowHead(points, blockName, size) {
+        const [position, next] = points
+        const dx = next.x - position.x
+        const dy = next.y - position.y
+        const length = Math.hypot(dx, dy)
+        if (!(size > 0) || size > length / 2) {
+            return null
+        }
+        let shape = GetArrowHeadShape(blockName)
+        if (!shape && !this.blocks.has(blockName)) {
+            shape = GetArrowHeadShape("")
+        }
+        points[0] = {
+            x: position.x + dx / length * size * (shape?.length ?? 1),
+            y: position.y + dy / length * size * (shape?.length ?? 1)
+        }
+        return {position, angle: Math.atan2(dy, dx), size, shape, blockName}
+    }
+
+    /** @param {LeaderArrow} arrow One with a built-in shape.
+     * @param {?string} layer
+     * @param {number} color
+     * @returns {Generator<Entity>}
+     */
+    *_GenerateArrowHead({position, angle, size, shape}, layer, color) {
+        const cos = Math.cos(angle) * size
+        const sin = Math.sin(angle) * size
+        const Place = p => ({
+            x: position.x + p.x * cos - p.y * sin,
+            y: position.y + p.x * sin + p.y * cos
+        })
+        for (const area of shape.areas) {
+            const indices = []
+            for (let i = 2; i < area.length; i++) {
+                indices.push(0, i - 1, i)
+            }
+            yield new Entity({
+                type: Entity.Type.TRIANGLES,
+                vertices: area.map(Place), indices, layer, color
+            })
+        }
+        for (const line of shape.lines) {
+            yield new Entity({
+                type: Entity.Type.POLYLINE,
+                vertices: line.points.map(Place),
+                layer, color,
+                shape: line.closed
+            })
+        }
+    }
+
+    /** @param {Array<{x: number, y: number}>} points
+     * @param {?{x: number, y: number}} endDirection Direction the curve ends in, by default the one
+     *  of the last segment.
+     * @returns {Array<{x: number, y: number}>}
+     */
+    _InterpolateLeader(points, endDirection) {
+        const Direction = (a, b) => ({x: b.x - a.x, y: b.y - a.y})
+        const n = points.length
+        const {degree, controlPoints, knots} = FitPointsToBSpline(
+            points, Direction(points[0], points[1]),
+            endDirection ?? Direction(points[n - 2], points[n - 1]))
+        const subdivisions = (n - 1) * LEADER_SPLINE_SUBDIVISION
+        return Array.from({length: subdivisions + 1}, (_, i) => {
+            const [x, y] = InterpolateBSpline(i / subdivisions, degree, controlPoints, knots)
+            return {x, y}
+        })
+    }
+
+    /** Get the blocks an entity shows without being an INSERT.
+     * @param {object} entity Raw DXF entity.
+     * @returns {object[]} An INSERT for each of them.
+     */
+    _GetImpliedInserts(entity) {
+        if (entity.type !== "LEADER") {
+            return []
+        }
+        const arrow = this._GetLeaderLayout(entity)?.arrow
+        if (!arrow || arrow.shape) {
+            return []
+        }
+        const colorIndex = this._GetLeaderColorIndex(entity)
+        return [this._CreateArrowHeadInsert(arrow, {
+            layer: entity.layer,
+            colorIndex: colorIndex === 0 ? entity.colorIndex : colorIndex,
+            color: colorIndex === 0 ? entity.color : colorTable[colorIndex]
+        })]
+    }
+
+    /** @param {LeaderArrow} arrow One which is a block of the drawing. It points along +X, away
+     *  from the leader.
+     * @param {object} properties Common properties of the INSERT.
+     * @returns {object} The INSERT.
+     */
+    _CreateArrowHeadInsert(arrow, properties) {
+        return {
+            type: "INSERT",
+            name: arrow.blockName,
+            position: arrow.position,
+            rotation: arrow.angle * 180 / Math.PI + 180,
+            xScale: arrow.size,
+            yScale: arrow.size,
+            ...properties
+        }
+    }
+
     *_DecomposeHatch(entity, blockCtx) {
         const boundaryLoops = this._GetHatchBoundaryLoops(entity)
         if (boundaryLoops.length == 0) {
@@ -1985,7 +2198,11 @@ export class DxfScene {
         return result
     }
 
-    _GetDimStyleValue(valueName, entity, style) {
+    /** @param {string} valueName
+     * @param {?object} entity Entity which may override its dimension style in XDATA.
+     * @returns {*} Undefined when the entity does not override the value.
+     */
+    _GetDimStyleOverride(valueName, entity) {
         const entries = entity?.xdata?.ACAD?.DSTYLE?.values
         if (entries) {
             let isVarCode = true
@@ -2005,6 +2222,14 @@ export class DxfScene {
                 isVarCode = !isVarCode
             }
         }
+        return undefined
+    }
+
+    _GetDimStyleValue(valueName, entity, style) {
+        const override = this._GetDimStyleOverride(valueName, entity)
+        if (override !== undefined) {
+            return override
+        }
         if (style && style.hasOwnProperty(valueName)) {
             return style[valueName]
         }
@@ -2019,6 +2244,30 @@ export class DxfScene {
             return value
         }
         return null
+    }
+
+    /** Get a dimension style variable for an entity which is not a dimension. Differs from
+     * _GetDimStyleValue() in what a variable missing in the style means.
+     * @param {string} valueName
+     * @param {object} entity
+     * @returns {*}
+     */
+    _GetAnnotationStyleValue(valueName, entity) {
+        const style = this.dimStyles.get(entity.styleName)
+        if (valueName === "DIMLDRBLK") {
+            const handle = this._GetDimStyleOverride("DIMLDRBLK_handle", entity)
+            if (handle !== undefined) {
+                return this.blockNames.get(handle) ?? ""
+            }
+        }
+        const override = this._GetDimStyleOverride(valueName, entity)
+        if (override !== undefined) {
+            return override
+        }
+        if (style) {
+            return style[valueName] ?? OMITTED_DIM_STYLE_VALUES[valueName]
+        }
+        return this.vars.get(valueName) ?? OMITTED_DIM_STYLE_VALUES[valueName]
     }
 
     /**
@@ -3522,6 +3771,21 @@ const PdMode = Object.freeze({
 })
 
 /** DIMSTYLE variables holding a DXF color number rather than a plain value. */
+
+/** What a dimension style means by a variable it does not hold: a file leaves out the ones which
+ * have these values, whatever its units.
+ */
+const OMITTED_DIM_STYLE_VALUES = {
+    DIMTXT: 0.18,
+    DIMASZ: 0.18,
+    DIMGAP: 0.09,
+    DIMSCALE: 1,
+    DIMTAD: 0,
+    DIMCLRD: 0,
+    DIMCLRT: 0,
+    DIMLDRBLK: ""
+}
+
 const DIM_COLOR_VARS = new Set(["DIMCLRD", "DIMCLRE", "DIMCLRT"])
 
 /** Special color values, used for block entities. Regular entity color is resolved instantly. */

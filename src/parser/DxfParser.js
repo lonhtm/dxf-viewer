@@ -9,6 +9,7 @@ import Circle from "./entities/circle.js"
 import Dimension from "./entities/dimension.js"
 import Ellipse from "./entities/ellipse.js"
 import Insert from "./entities/insert.js"
+import Leader from "./entities/leader.js"
 import Line from "./entities/line.js"
 import LWPolyline from "./entities/lwpolyline.js"
 import MText from "./entities/mtext.js"
@@ -40,6 +41,7 @@ function registerDefaultEntityHandlers(dxfParser) {
     dxfParser.registerEntityHandler(Dimension)
     dxfParser.registerEntityHandler(Ellipse)
     dxfParser.registerEntityHandler(Insert)
+    dxfParser.registerEntityHandler(Leader)
     dxfParser.registerEntityHandler(Line)
     dxfParser.registerEntityHandler(LWPolyline)
     dxfParser.registerEntityHandler(MText)
@@ -911,7 +913,7 @@ DxfParser.prototype._parse = function(dxfString) {
 
     /** Turn the DIMSTYLE arrowhead block handles into block names.
      *
-     * Group codes 342, 343 and 344 hold the handle of the BLOCK_RECORD an arrowhead is defined by;
+     * Group codes 341 to 344 hold the handle of the BLOCK_RECORD an arrowhead is defined by;
      * the name forms (group codes 5, 6 and 7) are obsolete since R2000 and are simply absent from
      * anything a modern CAD writes. A handle cannot be followed while the DIMSTYLE table is being
      * read, because the BLOCKS section normally comes after TABLES, so this runs once the whole
@@ -931,7 +933,7 @@ DxfParser.prototype._parse = function(dxfString) {
                 blockNames.set(ownerHandle, name)
             }
         }
-        var vars = ["DIMBLK", "DIMBLK1", "DIMBLK2"]
+        var vars = ["DIMBLK", "DIMBLK1", "DIMBLK2", "DIMLDRBLK"]
         for (var styleName in dimStyles) {
             var style = dimStyles[styleName]
             for (var i = 0; i < vars.length; i++) {
