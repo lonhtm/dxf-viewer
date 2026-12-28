@@ -836,6 +836,11 @@ DxfParser.prototype._parse = function(dxfString) {
                 style.bigFont = curr.value
                 curr = scanner.next()
                 break
+            case 1000:
+                /* Only the first string is the name of a font. */
+                style.typeface ??= curr.value
+                curr = scanner.next()
+                break
             case 1071:
                 style.extendedFont = curr.value
                 curr = scanner.next()

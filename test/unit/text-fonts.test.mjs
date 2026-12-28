@@ -110,6 +110,17 @@ for (const [kind, {code, styles}] of Object.entries(KINDS)) {
     }
 }
 
+test("a style without a font file names its TrueType font in its extended data", async () => {
+    const DrawIn = groups => Build("0 TEXT 8 0 10 0 20 0 40 1 1 nA 7 S", {
+        textStyles: `0 STYLE 5 F1 2 S 70 0 40 0 ${groups} 0 STYLE 5 F2 2 PLAIN 70 0 40 0 3 txt`
+    })
+    for (const name of ["GDT", "AIGDT"]) {
+        assert.ok(IsDrawn(await DrawIn(`1001 ACAD 1000 ${name} 1071 0`)), name)
+    }
+    assert.ok(!IsDrawn(await DrawIn("1001 ACAD 1000 Arial 1071 0")), "another one")
+    assert.ok(!IsDrawn(await DrawIn("3 txt.shx 1001 ACAD 1000 GDT 1071 0")), "the file wins")
+})
+
 test("a text without a style has the one named STANDARD", async () => {
     const {scene} = await Build("0 TEXT 8 0 10 0 20 0 40 1 1 n",
                                 {textStyles: "0 STYLE 5 F1 2 Standard 70 0 40 0 3 gdt.shx"})

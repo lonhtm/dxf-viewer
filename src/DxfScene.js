@@ -3749,11 +3749,16 @@ export class DxfScene {
      * @returns {?string} Name of the font file, null when it is not known.
      */
     _GetTextFont(entity) {
+        let style
         if (entity.type === "TOLERANCE" || IsDimension(entity)) {
             const handle = this._GetAnnotationStyleValue("DIMTXSTY", entity)
-            return (this.fontStylesByHandle.get(handle) ?? this._GetFontStyle())?.font ?? null
+            style = this.fontStylesByHandle.get(handle)
+        } else {
+            style = this._GetEntityTextStyle(entity)
         }
-        return (this._GetEntityTextStyle(entity) ?? this._GetFontStyle())?.font ?? null
+        style ??= this._GetFontStyle()
+        /* A TrueType font may be named in the extended data alone. */
+        return style?.font?.trim() || style?.typeface || null
     }
 
     /** @param {object} entity Raw DXF TEXT, ATTRIB or ATTDEF entity.
