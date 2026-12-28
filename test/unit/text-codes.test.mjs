@@ -100,7 +100,7 @@ test("a code with a letter which means nothing is shown as it stands", () => {
 
 test("nothing at the end of a text vanishes, and nothing is added", () => {
     for (const [text, expected] of [
-        ["25\\", "25\\"], ["25\\S", "25\\S"], ["25\\A", "25\\A"], ["25\\A1", "25\\A1"], ["25\\C1", "25\\C1"],
+        ["25\\", "25\\"], ["25\\S", "25\\S"], ["25^", "25^"], ["^", "^"], ["25\\A", "25\\A"], ["25\\A1", "25\\A1"], ["25\\C1", "25\\C1"],
         ["25\\fArial", "25\\fArial"], ["25\\pqc", "25\\pqc"], ["25\\P", "25"], ["\\X25", "25"],
         ["25\\S1^2;", "25 1 2"], ["\\S1/2;", "1/2"], [" 25 ", " 25 "]
     ]) {

@@ -229,8 +229,8 @@ test("a caret inside \\S user data is the stack divider, not a control code", ()
                            "and the code after it is still decoded")
 })
 
-test("a trailing lone caret is dropped", () => {
-    assert.deepStrictEqual(Parse("a^"), [{text: "a"}])
+test("a trailing lone caret stays", () => {
+    assert.deepStrictEqual(Parse("a^"), [{text: "a"}, {text: "^"}])
 })
 
 test("GetText yields the text and nothing else, flattening scopes", () => {

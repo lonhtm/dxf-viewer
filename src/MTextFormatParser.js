@@ -399,8 +399,8 @@ export class MTextFormatParser {
             }
         }
 
-        if (state === State.ESCAPE || state === State.STACK) {
-            /* A backslash, or the code of a stack, with nothing after it. */
+        if (state === State.ESCAPE || state === State.STACK || state === State.CARET) {
+            /* A backslash, a caret, or the code of a stack, with nothing after it. */
             textStart = n - (state === State.STACK ? 2 : 1)
             state = State.TEXT
         }
