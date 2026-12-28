@@ -8,7 +8,7 @@ export default function EntityParser() {}
 EntityParser.ForEntityName = "MESH"
 
 EntityParser.prototype.parseEntity = function(scanner, curr) {
-    const entity = {type: curr.value, vertices: [], faces: []}
+    const entity = {type: curr.value, vertices: [], faceList: []}
     let isInMesh = false
     /* Members of the list of faces: a number of vertices, and as many indices, by turns. */
     let faceList = null
@@ -27,7 +27,7 @@ EntityParser.prototype.parseEntity = function(scanner, curr) {
         } else if (curr.code === 93) {
             faceList = []
         } else if (curr.code === 94) {
-            entity.faces = SplitFaces(faceList ?? [])
+            entity.faceList = faceList
             faceList = null
         } else if (curr.code === 90) {
             faceList?.push(curr.value)
@@ -35,16 +35,8 @@ EntityParser.prototype.parseEntity = function(scanner, curr) {
         curr = scanner.next()
     }
     if (faceList) {
-        entity.faces = SplitFaces(faceList)
+        entity.faceList = faceList
     }
 
     return entity
-}
-
-function SplitFaces(list) {
-    const faces = []
-    for (let i = 0; i < list.length; i += list[i] + 1) {
-        faces.push(list.slice(i + 1, i + 1 + list[i]))
-    }
-    return faces
 }

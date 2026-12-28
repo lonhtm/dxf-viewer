@@ -131,6 +131,24 @@ function CheckFinitePoint(v, what) {
     }
 }
 
+/** @param {number[]} list Faces of a MESH: a number of vertices, and as many indices, by turns.
+ * @returns {number[][]}
+ * @throws {Error} When a number can not be one of vertices in the list.
+ */
+function SplitFaces(list) {
+    const faces = []
+    let i = 0
+    while (i < list.length) {
+        const count = list[i]
+        if (!Number.isInteger(count) || count < 1 || i + count >= list.length) {
+            throw new Error(`Bad mesh face of ${count} vertices`)
+        }
+        faces.push(list.slice(i + 1, i + 1 + count))
+        i += count + 1
+    }
+    return faces
+}
+
 const DIMENSION_TYPES = new Set(["DIMENSION", "ARC_DIMENSION", "LARGE_RADIAL_DIMENSION"])
 
 function IsDimension(entity) {
@@ -1970,7 +1988,7 @@ export class DxfScene {
      */
     *_DecomposeMesh(entity, blockCtx) {
         const edges = new Map()
-        for (const face of entity.faces) {
+        for (const face of SplitFaces(entity.faceList ?? [])) {
             face.forEach((a, i) => {
                 const b = face[(i + 1) % face.length]
                 edges.set(a < b ? `${a} ${b}` : `${b} ${a}`, [a, b])

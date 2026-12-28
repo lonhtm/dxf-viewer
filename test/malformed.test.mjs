@@ -122,7 +122,11 @@ const CASES = [
         72 4 94 3 73 0 74 0 95 5 96 4 40 0 40 0 40 1 40 1 40 1
         10 -10 20 -5 10 -3 20 8 10 3 20 -8 10 10 20 5
         72 1 10 10 20 5 11 -10 21 -5
-        97 0 75 0 76 1 98 0`}, "Bad knot vector length"]
+        97 0 75 0 76 1 98 0`}, "Bad knot vector length"],
+    /* A length of -1 once kept the list of faces from ever ending. */
+    ...["-1", "0", "4", "nan"].map(count => [`MESH with a face of ${count} vertices`, {entities: `
+        0 MESH 8 0 100 AcDbSubDMesh 92 3 10 0 20 0 10 1 20 0 10 1 20 1
+        93 4 90 ${count} 90 0 90 1 90 2 94 0`}, "Bad mesh face"])
 ]
 
 const good = await Build(Dxf())
