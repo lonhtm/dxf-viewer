@@ -67,6 +67,8 @@ const MAX_INSERT_GRID_CELLS = 100000
 const ENDLESS_LINE_TOLERANCE = 1e-9
 /** Entities which inserts in blocks, and grids, may add to a drawing. */
 const MAX_COPIES = 500000
+/** Points which smooth curves may add between the ones they are given, all of them together. */
+const MAX_CURVE_POINTS = 500000
 
 /** Dash patterns of the common line types, used when the LTYPE table lacks the one an entity or
  * its layer names. In drawing units, for a line type scale of 1. A positive element is a dash, a
@@ -160,7 +162,8 @@ function SplitFaces(list) {
 
 /** @param {number} angle
  * @param {number} start
- * @returns {number} The angle, with as many turns added as it takes to come after the start.
+ * @returns {number} The angle, with as many turns added or taken as it takes to come after the
+ *  start, by one turn at most.
  * @throws {Error} When it is no angle of a drawing. The turns to one of 1e300 would never end, nor
  *  would an arc to it.
  */
@@ -171,7 +174,9 @@ function GetAngleAfter(angle, start) {
     while (angle <= start) {
         angle += Math.PI * 2
     }
-    return angle
+    /* Rounding must not make nothing of a whole turn. */
+    const numExtraTurns = Math.floor((angle - start - 1e-6) / (Math.PI * 2))
+    return numExtraTurns > 0 ? angle - numExtraTurns * Math.PI * 2 : angle
 }
 
 /** @returns {boolean} False when a loop from one to the other would never end, since a number so
@@ -390,6 +395,8 @@ export class DxfScene {
         this.numEntitiesSkipped = 0
         /** Entities drawn for nested inserts and for the cells of grids. */
         this.numCopies = 0
+        /** Points of smooth curves, see _GetSubdivisions(). */
+        this.numCurvePoints = 0
     }
 
     /** Build the scene from the provided parsed DXF.
@@ -490,6 +497,9 @@ export class DxfScene {
                 }
             }
         }
+
+        /* Nothing has been drawn yet: leaders were laid out only to see which blocks they use. */
+        this.numCurvePoints = 0
 
         for (const block of this.blocks.values()) {
             if (block.data.hasOwnProperty("entities")) {
@@ -1933,8 +1943,20 @@ export class DxfScene {
         points.forEach(p => CheckFinitePoint(p, "leader vertex"))
         return InterpolateFitPoints(
             points, Direction(points[0], points[1]),
-            endDirection ?? Direction(points[n - 2], points[n - 1]), LEADER_SPLINE_SUBDIVISION
+            endDirection ?? Direction(points[n - 2], points[n - 1]),
+            this._GetSubdivisions(n, LEADER_SPLINE_SUBDIVISION)
         ).map(([x, y]) => ({x, y}))
+    }
+
+    /** @param {number} numPoints Points a curve is given.
+     * @param {number} wanted Segments between two of them for a smooth one.
+     * @returns {number} Less when the curves of the drawing have used up what there is for them.
+     */
+    _GetSubdivisions(numPoints, wanted) {
+        const left = Math.floor((MAX_CURVE_POINTS - this.numCurvePoints) / numPoints)
+        const subdivisions = Math.min(Math.max(left, 1), wanted)
+        this.numCurvePoints += numPoints * subdivisions
+        return subdivisions
     }
 
     *_DecomposeTolerance(entity, blockCtx) {
@@ -3522,11 +3544,13 @@ export class DxfScene {
         const layer = this._GetEntityLayer(entity, blockCtx)
         const lineType = this._GetLineType(entity, null, blockCtx)
         if (!entity.controlPoints) {
+            const subdivisions = this._GetSubdivisions(entity.fitPoints?.length ?? 1,
+                                                       FIT_SPLINE_SUBDIVISION)
             const closed = entity.closed ?
-                InterpolateClosedFitPoints(entity.fitPoints, FIT_SPLINE_SUBDIVISION) : null
+                InterpolateClosedFitPoints(entity.fitPoints, subdivisions) : null
             const points = closed ??
                 InterpolateFitPoints(entity.fitPoints, entity.startTangent, entity.endTangent,
-                                     FIT_SPLINE_SUBDIVISION)
+                                     subdivisions)
             if (points) {
                 yield new Entity({
                     type: Entity.Type.POLYLINE,
