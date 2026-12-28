@@ -13,6 +13,7 @@ import Leader from "./entities/leader.js"
 import Line from "./entities/line.js"
 import LWPolyline from "./entities/lwpolyline.js"
 import MText from "./entities/mtext.js"
+import MultiLeader from "./entities/multileader.js"
 import Point from "./entities/point.js"
 import Polyline from "./entities/polyline.js"
 import Solid from "./entities/solid.js"
@@ -46,6 +47,8 @@ function registerDefaultEntityHandlers(dxfParser) {
     dxfParser.registerEntityHandler(Line)
     dxfParser.registerEntityHandler(LWPolyline)
     dxfParser.registerEntityHandler(MText)
+    dxfParser.registerEntityHandler(MultiLeader)
+    dxfParser._entityHandlers.MLEADER = dxfParser._entityHandlers.MULTILEADER
     dxfParser.registerEntityHandler(Point)
     dxfParser.registerEntityHandler(Polyline)
     dxfParser.registerEntityHandler(Solid)
@@ -564,6 +567,10 @@ DxfParser.prototype._parse = function(dxfString) {
         while (!groupIs(0, "ENDTAB")) {
 
             switch (curr.code) {
+            case 5:
+                ltype.handle = curr.value
+                curr = scanner.next()
+                break
             case 2:
                 ltype.name = curr.value
                 ltypeName = curr.value

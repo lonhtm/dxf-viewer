@@ -32,6 +32,15 @@ const SPLINE_SUBDIVISION = 4
 const CLOSED_SPLINE_SUBDIVISION = 16
 /** Segments between two vertices of a leader drawn as a spline. */
 const LEADER_SPLINE_SUBDIVISION = 32
+
+/** BYBLOCK as a color of a multileader. */
+const RAW_BY_BLOCK = 0xc1000000
+/** Text attachments of a multileader which draw a line under the text: under its last line, under
+ * its first one, and under all of it.
+ */
+const UNDERLINE_ATTACHMENTS = new Set([5, 6, 8])
+/** Text attachment which draws a line between the text and a leader over or under it. */
+const OVERLINE_ATTACHMENT = 10
 /** Limit hatch lines number to some reasonable value to mitigate hanging and out-of-memory issues
  * on bad files.
  */
@@ -111,6 +120,41 @@ function CheckFinitePoint(v, what) {
     if (!Number.isFinite(v?.x) || !Number.isFinite(v?.y)) {
         throw new Error(`Non-finite ${what} (${v?.x}, ${v?.y})`)
     }
+}
+
+/** @returns {boolean} True for both names the entity has had. */
+function IsMultiLeader(entity) {
+    return entity.type === "MULTILEADER" || entity.type === "MLEADER"
+}
+
+function IsRawByBlock(color) {
+    return color === undefined || color >>> 24 === RAW_BY_BLOCK >>> 24
+}
+
+/** @param {?{x: number, y: number}} v
+ * @returns {?{x: number, y: number}} Null for a vector without a direction.
+ */
+function Normalize(v) {
+    const length = v ? Math.hypot(v.x, v.y) : 0
+    return length > 0 ? {x: v.x / length, y: v.y / length} : null
+}
+
+/** Cut the breaks out of a line, where it crosses another one.
+ * @param {Array<{x: number, y: number}>} points
+ * @param {Array<{segment: number, start: {x: number, y: number}, end: ?{x: number, y: number}}>}
+ *  breaks Ordered along the line. `segment` is the index of the point which it starts in.
+ * @returns {Array<Array<{x: number, y: number}>>}
+ */
+function SplitByBreaks(points, breaks) {
+    const parts = [[points[0]]]
+    for (let i = 0; i < points.length - 1; i++) {
+        for (const {start, end} of breaks.filter(({segment}) => segment === i)) {
+            parts.at(-1).push(start)
+            parts.push([end ?? start])
+        }
+        parts.at(-1).push(points[i + 1])
+    }
+    return parts.map(DistinctNeighbours).filter(part => part.length > 1)
 }
 
 /** @param {Array<{x: number, y: number}>} points
@@ -344,7 +388,12 @@ export class DxfScene {
             this.lineTypePatterns.push({elements, lengths, totalLength})
             this.lineTypes.set(name, this.lineTypePatterns.length - 1)
         }
+        /* Names, indexed by handle. */
+        this.lineTypeNames = new Map()
         for (const lineType of Object.values(lineTypes)) {
+            if (lineType.handle !== undefined) {
+                this.lineTypeNames.set(lineType.handle, lineType.name)
+            }
             const name = lineType.name?.toUpperCase()
             if (name && lineType.pattern?.length > 0 && lineType.patternLength) {
                 Add(name, lineType.pattern)
@@ -453,13 +502,22 @@ export class DxfScene {
         function IsTextEntity(entity) {
             return entity.type === "TEXT" || entity.type === "MTEXT" ||
                    entity.type === "DIMENSION" || entity.type === "ATTDEF" ||
-                   entity.type === "ATTRIB" || entity.type === "TOLERANCE"
+                   entity.type === "ATTRIB" || entity.type === "TOLERANCE" ||
+                   IsMultiLeader(entity)
         }
 
         /** @returns {string[]} The strings a text entity renders. */
         const GetTexts = (entity) => {
             if (entity.type === "TEXT" || entity.type === "ATTRIB" || entity.type === "ATTDEF") {
                 return [ParseSpecialChars(entity.text)]
+            }
+            if (IsMultiLeader(entity)) {
+                const texts = Array.from(entity.attributes.values(),
+                                         text => ParseSpecialChars(text))
+                if (entity.text?.content) {
+                    texts.push(...GetTexts({type: "MTEXT", text: entity.text.content}))
+                }
+                return texts
             }
             if (entity.type === "MTEXT") {
                 const parser = new MTextFormatParser()
@@ -613,6 +671,10 @@ export class DxfScene {
             break
         case "TOLERANCE":
             renderEntities = this._DecomposeTolerance(entity, blockCtx)
+            break
+        case "MLEADER":
+        case "MULTILEADER":
+            renderEntities = this._DecomposeMultiLeader(entity, blockCtx)
             break
         default:
             console.log("Unhandled entity type: " + entity.type)
@@ -1759,6 +1821,9 @@ export class DxfScene {
      * @returns {object[]} An INSERT for each of them.
      */
     _GetImpliedInserts(entity) {
+        if (IsMultiLeader(entity)) {
+            return this._GetMultiLeaderInserts(entity)
+        }
         if (entity.type !== "LEADER") {
             return []
         }
@@ -1772,6 +1837,293 @@ export class DxfScene {
             colorIndex: colorIndex === 0 ? entity.colorIndex : colorIndex,
             color: colorIndex === 0 ? entity.color : colorTable[colorIndex]
         })]
+    }
+
+    /** The entity holds the outcome of its style, with every point where it belongs, so the style
+     * is not needed.
+     */
+    *_DecomposeMultiLeader(entity, blockCtx) {
+        if (!entity.context) {
+            throw new Error("Multileader without geometry")
+        }
+        if (entity.context.scale === 0) {
+            return
+        }
+        const layer = this._GetEntityLayer(entity, blockCtx)
+        const lineType = this._GetMultiLeaderLineType(entity, blockCtx)
+        for (const {segments, arrow, color: rawColor} of this._GetMultiLeaderLines(entity)) {
+            const color = this._ResolveRawColor(rawColor, entity, blockCtx)
+            for (const vertices of segments) {
+                yield new Entity({
+                    type: Entity.Type.POLYLINE,
+                    vertices, layer, color, lineType
+                })
+            }
+            if (arrow?.shape) {
+                yield* this._GenerateArrowHead(arrow, layer, color)
+            }
+        }
+        for (const insert of this._GetMultiLeaderInserts(entity, blockCtx)) {
+            this._ProcessInsert(insert, blockCtx)
+        }
+        if (entity.block) {
+            yield* this._GenerateMultiLeaderAttributes(entity, blockCtx)
+        }
+        if (entity.text?.content && entity.text.position && this.textRenderer.canRender) {
+            const text = Array.from(this._DecomposeMText({
+                text: entity.text.content,
+                layer: entity.layer,
+                color: this._ResolveRawColor(entity.text.color, entity, blockCtx),
+                position: entity.text.position,
+                direction: entity.text.direction,
+                height: entity.context.textHeight,
+                width: (entity.text.width ?? 0) * (entity.context.scale ?? 1),
+                lineSpacing: entity.text.lineSpacing,
+                attachmentPoint: entity.text.alignment,
+                extrusionDirection: entity.text.extrusionDirection
+            }, blockCtx))
+            yield* text
+            yield* this._GenerateMultiLeaderTextLines(entity, text, layer, lineType, blockCtx)
+        }
+    }
+
+    /** @typedef {object} MultiLeaderLine
+     * @property {Array<Array<{x: number, y: number}>>} segments Points of its parts, of which there
+     *  are several when it has breaks.
+     * @property {?LeaderArrow} arrow
+     * @property {?number} color Color as a multileader holds it.
+     */
+
+    /** @param {object} entity Raw DXF MULTILEADER entity.
+     * @returns {MultiLeaderLine[]}
+     */
+    _GetMultiLeaderLines(entity) {
+        const result = []
+        const isSpline = entity.leaderType === 2
+        if (entity.leaderType === 0) {
+            return result
+        }
+        for (const leader of entity.leaders) {
+            const last = leader.lastPoint
+            if (!last) {
+                continue
+            }
+            const direction = Normalize(leader.doglegDirection)
+            const length = leader.isVertical ? 0 : leader.doglegLength ?? 0
+            const end = {
+                x: last.x + (direction?.x ?? 0) * length,
+                y: last.y + (direction?.y ?? 0) * length
+            }
+            /* Without a landing the lines end where it would. */
+            const hasDogleg = entity.hasDogleg !== false && !isSpline
+            const landing = hasDogleg ? last : end
+            for (const line of leader.lines) {
+                const points = DistinctNeighbours([...line.vertices, landing])
+                if (points.length < 2) {
+                    continue
+                }
+                const handle = entity.arrowHeads.get(line.index) ?? entity.arrowHeadHandle
+                const arrow = this._PlaceArrowHead(points, this.blockNames.get(handle) ?? "",
+                                                   entity.context.arrowHeadSize)
+                const color = IsRawByBlock(line.color) ? entity.leaderColor : line.color
+                const segments = isSpline ?
+                    [this._InterpolateLeader(points, entity.text ? direction : null)] :
+                    SplitByBreaks(points, line.breaks)
+                result.push({segments, arrow, color})
+            }
+            if (hasDogleg && length > 0 && direction) {
+                result.push({
+                    segments: SplitByBreaks([last, end],
+                                            leader.breaks.map(b => ({...b, segment: 0}))),
+                    arrow: null,
+                    color: entity.leaderColor
+                })
+            }
+        }
+        return result
+    }
+
+    /** @param {object} entity Raw DXF MULTILEADER entity.
+     * @param {?BlockContext} blockCtx
+     * @returns {object[]} An INSERT for its content and each arrowhead which is a block.
+     */
+    _GetMultiLeaderInserts(entity, blockCtx = null) {
+        if (!entity.context || entity.context.scale === 0) {
+            return []
+        }
+        const inserts = this._GetMultiLeaderLines(entity)
+            .filter(({arrow}) => arrow && !arrow.shape)
+            .map(({arrow, color}) => this._CreateArrowHeadInsert(arrow, {
+                layer: entity.layer,
+                color: this._ResolveRawColor(color, entity, blockCtx)
+            }))
+        const {block} = entity
+        const name = this.blockNames.get(block?.handle)
+        if (name !== undefined && block.position) {
+            const [m0, m1, , , m4, m5] = block.matrix
+            /* The matrix has the scale of the leader in it for certain. */
+            const hasMatrix = block.matrix.length === 16
+            const mirror = hasMatrix && m0 * m5 - m1 * m4 < 0 ? -1 : 1
+            inserts.push({
+                type: "INSERT",
+                name,
+                layer: entity.layer,
+                color: this._ResolveRawColor(block.color, entity, blockCtx),
+                position: block.position,
+                rotation: (hasMatrix ? Math.atan2(m4, m0) : block.rotation ?? 0) * 180 / Math.PI,
+                xScale: hasMatrix ? Math.hypot(m0, m4) : block.scale?.x,
+                yScale: hasMatrix ? Math.hypot(m1, m5) * mirror : block.scale?.y,
+                extrusionDirection: hasMatrix ? undefined : block.extrusionDirection
+            })
+        }
+        return inserts
+    }
+
+    /** Render the values a multileader gives to the attributes of its block, such as the number in
+     * a balloon. The block has a template for each.
+     */
+    *_GenerateMultiLeaderAttributes(entity, blockCtx) {
+        const name = this.blockNames.get(entity.block.handle)
+        const block = this.blocks.get(name)
+        if (!block || !this.textRenderer.canRender) {
+            return
+        }
+        const insert = this._GetMultiLeaderInserts(entity, blockCtx).at(-1)
+        const transform = block.DefinitionContext().GetInsertionTransform(insert)
+        for (const template of block.data.entities ?? []) {
+            const text = entity.attributes.get(template.handle)
+            if (template.type !== "ATTDEF" || !text || template.hidden) {
+                continue
+            }
+            const isLayerOfInsert = IsInheritedLayer(template.layer)
+            const isColorOfInsert = template.colorIndex === 0
+            const owner = isLayerOfInsert ? {...template, layer: entity.layer} : template
+            for (const glyph of this.textRenderer.Render({
+                text: ParseSpecialChars(text),
+                fontSize: template.textHeight ?? 1,
+                startPos: template.startPoint,
+                endPos: template.endPoint,
+                rotation: template.rotation,
+                widthFactor: template.scale,
+                hAlign: template.horizontalJustification,
+                vAlign: template.verticalJustification,
+                color: isColorOfInsert ? insert.color : this._GetEntityColor(owner, blockCtx),
+                layer: this._GetEntityLayer(owner, blockCtx)
+            })) {
+                glyph.vertices = TransformVertices(glyph.vertices, transform)
+                yield glyph
+            }
+        }
+    }
+
+    /** Render the lines which belong to the text of a multileader: its frame, and the line under or
+     * over it which goes on from the leader.
+     * @param {object} entity Raw DXF MULTILEADER entity.
+     * @param {Entity[]} text Glyphs of the text.
+     */
+    *_GenerateMultiLeaderTextLines(entity, text, layer, lineType, blockCtx) {
+        const {position} = entity.text
+        const xAxis = Normalize(entity.text.direction) ?? {x: 1, y: 0}
+        const yAxis = {x: -xAxis.y, y: xAxis.x}
+        const Place = (x, y) => ({
+            x: position.x + x * xAxis.x + y * yAxis.x,
+            y: position.y + x * xAxis.y + y * yAxis.y
+        })
+        const Project = p => {
+            const dx = p.x - position.x
+            const dy = p.y - position.y
+            return {x: dx * xAxis.x + dy * xAxis.y, y: dx * yAxis.x + dy * yAxis.y}
+        }
+        const box = {left: Infinity, right: -Infinity, bottom: Infinity, top: -Infinity}
+        for (const glyph of text) {
+            for (const {x, y} of glyph.vertices.map(Project)) {
+                box.left = Math.min(box.left, x)
+                box.right = Math.max(box.right, x)
+                box.bottom = Math.min(box.bottom, y)
+                box.top = Math.max(box.top, y)
+            }
+        }
+        if (!(box.right > box.left)) {
+            return
+        }
+        const color = this._ResolveRawColor(entity.leaderColor, entity, blockCtx)
+        if (entity.hasTextFrame) {
+            const gap = Math.abs(entity.context.landingGap ?? 0)
+            const left = box.left - gap, right = box.right + gap
+            const bottom = box.bottom - gap, top = box.top + gap
+            yield new Entity({
+                type: Entity.Type.POLYLINE,
+                vertices: [Place(left, bottom), Place(right, bottom), Place(right, top),
+                           Place(left, top)],
+                layer,
+                color: this._ResolveRawColor(entity.text.color, entity, blockCtx),
+                shape: true
+            })
+        }
+        if (entity.leaderType === 0) {
+            return
+        }
+        for (const leader of entity.leaders) {
+            if (!leader.lastPoint) {
+                continue
+            }
+            let start, end
+            if (leader.isVertical) {
+                const {x, y} = Project(leader.lastPoint)
+                const attachment = y > (box.bottom + box.top) / 2 ?
+                    entity.topAttachment : entity.bottomAttachment
+                if (attachment !== OVERLINE_ATTACHMENT) {
+                    continue
+                }
+                const halfWidth = (box.right - box.left) / 2
+                start = Place(x - halfWidth, y)
+                end = Place(x + halfWidth, y)
+            } else {
+                const direction = Normalize(leader.doglegDirection) ?? {x: 0, y: 0}
+                const length = leader.doglegLength ?? 0
+                start = {
+                    x: leader.lastPoint.x + direction.x * length,
+                    y: leader.lastPoint.y + direction.y * length
+                }
+                const {x, y} = Project(start)
+                const isOnLeft = x < (box.left + box.right) / 2
+                const attachment = isOnLeft ? entity.leftAttachment : entity.rightAttachment
+                if (!UNDERLINE_ATTACHMENTS.has(attachment)) {
+                    continue
+                }
+                end = Place(isOnLeft ? box.right : box.left, y)
+            }
+            yield new Entity({
+                type: Entity.Type.POLYLINE,
+                vertices: [start, end],
+                layer, color, lineType
+            })
+        }
+    }
+
+    _GetMultiLeaderLineType(entity, blockCtx) {
+        const name = this.lineTypeNames.get(entity.leaderLineTypeHandle)
+        const isOfEntity = !name || name.toUpperCase() === "BYBLOCK"
+        return this._GetLineType(isOfEntity ? entity : {...entity, lineType: name}, null, blockCtx)
+    }
+
+    /** Resolve a color as multileaders hold it: how it is meant in the high byte, the color below.
+     * @param {?number} value
+     * @param {object} entity The entity BYBLOCK and BYLAYER refer to.
+     * @param {?BlockContext} blockCtx
+     * @returns {number} RGB value, or a ColorCode sentinel, exactly as _GetEntityColor() returns.
+     */
+    _ResolveRawColor(value, entity, blockCtx) {
+        switch ((value ?? RAW_BY_BLOCK) >>> 24) {
+        case 0xc0:
+            return this._ResolveDimStyleColor(256, entity, blockCtx)
+        case 0xc2:
+            return value & 0xffffff
+        case 0xc3:
+            return this._ResolveDimStyleColor(value & 0xff, entity, blockCtx)
+        default:
+            return this._GetEntityColor(entity, blockCtx)
+        }
     }
 
     /** @param {LeaderArrow} arrow One which is a block of the drawing. It points along +X, away
