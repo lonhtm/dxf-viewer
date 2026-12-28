@@ -91,7 +91,7 @@ test("a splined leader passes through its points and ends towards its text", asy
     const [a, b] = line.slice(-2)
     assert.ok(Math.abs(b[1] - a[1]) < 0.05 * (b[0] - a[0]), "ends level")
     /* ezdxf: fit_points_to_cad_cv() of the points, with tangents (3, 4) and (1, 0) */
-    for (const [i, x, y] of [[16, 9.3625, 16.275], [32, 18.9, 32.2], [48, 32.281, 40.438]]) {
+    for (const [i, x, y] of [[16, 13.2143, 23.5714], [32, 30, 40], [48, 39.7143, 40.5714]]) {
         assert.ok(Math.hypot(line[i][0] - x, line[i][1] - y) < 0.002, `point ${i}: ${line[i]}`)
     }
 })
@@ -178,4 +178,23 @@ test("a leader without two distinct points is left out quietly", async () => {
         assert.strictEqual(scene.bounds, null)
         assert.deepStrictEqual(warnings, [])
     }
+})
+
+test("a malformed leader is skipped, and the rest of the drawing is there", async () => {
+    const line = "0 LINE 8 0 10 0 20 0 11 9 21 0"
+    for (const groups of ["72 1", "72 0"]) {
+        const {scene, primitives} = await Build(
+            `${Leader(`71 1 73 3 ${groups}`, [["nan", 0], [30, 40], [50, 40]])} ${line}`,
+            {style: "41 1 341 B1", blocks: OWN_ARROW})
+        assert.strictEqual(scene.numEntitiesSkipped, 1, groups)
+        assert.deepStrictEqual(Lines(primitives), [[[0, 0], [9, 0]]], groups)
+    }
+})
+
+test("a splined leader with very many points takes no time to speak of", async () => {
+    const points = Array.from({length: 20000}, (_, i) => [i, i % 2])
+    const start = performance.now()
+    const {primitives} = await Build(Leader("71 0 72 1 73 3", points))
+    assert.ok(Lines(primitives).length > 0)
+    assert.ok(performance.now() - start < 5000, `${performance.now() - start} ms`)
 })

@@ -230,3 +230,10 @@ test("no closed spline goes through fewer than three points", () => {
     assert.strictEqual(InterpolateClosedFitPoints([P(0, 0), P(1, 1), P(0, 0)], 8), null)
     assert.strictEqual(InterpolateClosedFitPoints([], 8), null)
 })
+
+test("a closed spline of very many points takes no time to speak of", () => {
+    const points = Array.from({length: 20000}, (_, i) => P(Math.cos(i / 3183) * i, Math.sin(i) * 9))
+    const start = performance.now()
+    assert.strictEqual(InterpolateClosedFitPoints(points, 16).length, 320000)
+    assert.ok(performance.now() - start < 5000, `${performance.now() - start} ms`)
+})

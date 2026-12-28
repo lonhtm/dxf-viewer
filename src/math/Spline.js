@@ -114,6 +114,28 @@ export function InterpolateBSpline(t, degree, points, knots = null, weights = nu
     return result
 }
 
+/** Get points of a spline which FitPointsToBSpline() returned, evenly between its fit points. Each
+ * span is a curve of its own control points, so the time is linear in the number of points.
+ *
+ * @param {{degree: number, controlPoints: number[][], knots: number[]}} spline
+ * @param {number} first Index of the fit point to start at.
+ * @param {number} count Number of spans between fit points.
+ * @param {number} subdivisions Number of segments in each.
+ * @returns {number[][]} `count * subdivisions + 1` points.
+ */
+export function SampleSpans({degree, controlPoints, knots}, first, count, subdivisions) {
+    const result = []
+    for (let i = first; i < first + count; i++) {
+        const spanPoints = controlPoints.slice(i, i + degree + 1)
+        const spanKnots = knots.slice(i, i + 2 * degree + 2)
+        const isLast = i === first + count - 1
+        for (let j = 0; j < subdivisions + (isLast ? 1 : 0); j++) {
+            result.push(InterpolateBSpline(j / subdivisions, degree, spanPoints, spanKnots))
+        }
+    }
+    return result
+}
+
 /** Interpolate a closed spline given by fit points: one which returns to its first point as
  * smoothly as it passes through the others. How much a fit point bends the curve falls by a factor
  * of nearly four with every point between, so the closed curve is the middle turn of an open one
@@ -145,18 +167,7 @@ export function InterpolateClosedFitPoints(fitPoints, subdivisions) {
         unrolled.push({x, y, z})
     }
     const spline = FitPointsToBSpline(unrolled)
-    /* The parameters of the fit points are the knots between the repeated ones at the ends. */
-    const first = spline.degree + turns * n
-    const result = []
-    for (let i = first; i < first + n; i++) {
-        const start = spline.knots[i]
-        const step = (spline.knots[i + 1] - start) / subdivisions
-        for (let j = 0; j < subdivisions; j++) {
-            result.push(InterpolateBSpline(start + j * step, spline.degree, spline.controlPoints,
-                                           spline.knots))
-        }
-    }
-    return result
+    return SampleSpans(spline, turns * n, n, subdivisions).slice(0, -1)
 }
 
 /** Convert a spline given by fit points into the cubic B-spline passing through them, the way

@@ -3,7 +3,9 @@ import {BatchingKey} from "./BatchingKey.js"
 import {Matrix3, Vector2, Vector3} from "three"
 import {MatrixRotateCW, MatrixScale, MatrixTranslate} from "./math/utils.js"
 import {OcsBasis, OcsToWcsMatrix, WcsToOcs} from "./math/Ocs.js"
-import {FitPointsToBSpline, InterpolateBSpline, InterpolateClosedFitPoints} from "./math/Spline.js"
+import {
+    FitPointsToBSpline, InterpolateBSpline, InterpolateClosedFitPoints, SampleSpans
+} from "./math/Spline.js"
 import {TextRenderer, ParseSpecialChars, HAlign, VAlign} from "./TextRenderer.js"
 import {DefaultTextOptions} from "./TextRendererOptions.js"
 import {RBTree} from "./RBTree.js"
@@ -389,7 +391,15 @@ export class DxfScene {
                     block?.RegisterInsert(entity)
                 }
             } else {
-                for (const insert of this._GetImpliedInserts(entity)) {
+                let inserts = []
+                try {
+                    inserts = this._GetImpliedInserts(entity)
+                } catch {
+                    /* Malformed. It fails the same way when it is rendered, which is where it is
+                     * reported and skipped.
+                     */
+                }
+                for (const insert of inserts) {
                     this._GetInsertedBlock(insert)?.RegisterInsert(insert)
                 }
             }
@@ -1838,14 +1848,12 @@ export class DxfScene {
     _InterpolateLeader(points, endDirection) {
         const Direction = (a, b) => ({x: b.x - a.x, y: b.y - a.y})
         const n = points.length
-        const {degree, controlPoints, knots} = FitPointsToBSpline(
+        points.forEach(p => CheckFinitePoint(p, "leader vertex"))
+        const spline = FitPointsToBSpline(
             points, Direction(points[0], points[1]),
             endDirection ?? Direction(points[n - 2], points[n - 1]))
-        const subdivisions = (n - 1) * LEADER_SPLINE_SUBDIVISION
-        return Array.from({length: subdivisions + 1}, (_, i) => {
-            const [x, y] = InterpolateBSpline(i / subdivisions, degree, controlPoints, knots)
-            return {x, y}
-        })
+        const count = spline.knots.length - 2 * spline.degree - 1
+        return SampleSpans(spline, 0, count, LEADER_SPLINE_SUBDIVISION).map(([x, y]) => ({x, y}))
     }
 
     *_DecomposeTolerance(entity, blockCtx) {
