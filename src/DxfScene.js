@@ -11,6 +11,7 @@ import {MTextFormatParser} from "./MTextFormatParser.js"
 import dimStyleCodes from "./parser/DimStyleCodes.js"
 import {LinearDimension} from "./LinearDimension.js"
 import {GetArrowHeadShape} from "./ArrowHead.js"
+import {LayOutMultiLine} from "./MultiLine.js"
 import {GetToleranceTexts, LayOutTolerance} from "./Tolerance.js"
 import colorTable from "./parser/AutoCadColorIndex.js"
 import {HatchCalculator, HatchStyle} from "./HatchCalculator.js"
@@ -302,6 +303,8 @@ export class DxfScene {
                 }
             }
         }
+
+        this.multiLineStyles = dxf.multiLineStyles ?? new Map()
 
         this.textRenderer = new TextRenderer(fontFetchers, this.options.textOptions)
         this.hasMissingChars = false
@@ -681,6 +684,9 @@ export class DxfScene {
                 this._ProcessInsert(insert, blockCtx)
             }
             return []
+        case "MLINE":
+            renderEntities = this._DecomposeMultiLine(entity, blockCtx)
+            break
         case "MLEADER":
         case "MULTILEADER":
             renderEntities = this._DecomposeMultiLeader(entity, blockCtx)
@@ -1823,6 +1829,23 @@ export class DxfScene {
         return new Matrix3().set(xAxis.x, yAxis.x, entity.position.x,
                                  xAxis.y, yAxis.y, entity.position.y,
                                  0, 0, 1)
+    }
+
+    *_DecomposeMultiLine(entity, blockCtx) {
+        const style = this.multiLineStyles.get(entity.styleHandle)
+        const layer = this._GetEntityLayer(entity, blockCtx)
+        for (const {points, element} of LayOutMultiLine(entity, style)) {
+            const {colorIndex, lineType} = style?.elements[element] ?? {}
+            const isLineTypeOfEntity = !lineType || lineType.toUpperCase() === "BYBLOCK"
+            yield new Entity({
+                type: Entity.Type.POLYLINE,
+                vertices: points,
+                layer,
+                color: this._ResolveDimStyleColor(colorIndex, entity, blockCtx),
+                lineType: this._GetLineType(
+                    isLineTypeOfEntity ? entity : {...entity, lineType}, null, blockCtx)
+            })
+        }
     }
 
     /** Get the blocks an entity shows without being an INSERT.

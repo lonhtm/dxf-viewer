@@ -13,6 +13,7 @@ import Insert from "./entities/insert.js"
 import Leader from "./entities/leader.js"
 import Line from "./entities/line.js"
 import LWPolyline from "./entities/lwpolyline.js"
+import MLine from "./entities/mline.js"
 import MText from "./entities/mtext.js"
 import MultiLeader from "./entities/multileader.js"
 import Point from "./entities/point.js"
@@ -48,6 +49,7 @@ function registerDefaultEntityHandlers(dxfParser) {
     dxfParser.registerEntityHandler(Leader)
     dxfParser.registerEntityHandler(Line)
     dxfParser.registerEntityHandler(LWPolyline)
+    dxfParser.registerEntityHandler(MLine)
     dxfParser.registerEntityHandler(MText)
     dxfParser.registerEntityHandler(MultiLeader)
     dxfParser._entityHandlers.MLEADER = dxfParser._entityHandlers.MULTILEADER
@@ -154,6 +156,8 @@ DxfParser.prototype._parse = function(dxfString) {
                     log.debug("> TABLES")
                     dxf.tables = parseTables()
                     log.debug("<")
+                } else if (curr.value === "OBJECTS") {
+                    dxf.multiLineStyles = parseMultiLineStyles()
                 } else if (curr.value === "EOF") {
                     log.debug("EOF")
                 } else {
@@ -164,6 +168,44 @@ DxfParser.prototype._parse = function(dxfString) {
             }
             // If is a new section
         }
+    }
+
+    /** The only objects which are read are the styles of MLINE entities.
+     * @returns {Map<string, object>} Indexed by handle.
+     */
+    var parseMultiLineStyles = function() {
+        const styles = new Map()
+        let style = null
+        curr = scanner.next()
+        while (!scanner.isEOF() && !groupIs(0, "ENDSEC")) {
+            if (curr.code === 0) {
+                style = curr.value === "MLINESTYLE" ? {flags: 0, elements: []} : null
+            } else if (style) {
+                switch (curr.code) {
+                case 5:
+                    styles.set(curr.value, style)
+                    break
+                case 70:
+                    style.flags = curr.value
+                    break
+                case 49:
+                    style.elements.push({offset: curr.value})
+                    break
+                case 62: // The one before the elements is the fill's
+                    if (style.elements.length > 0) {
+                        style.elements.at(-1).colorIndex = curr.value
+                    }
+                    break
+                case 6:
+                    if (style.elements.length > 0) {
+                        style.elements.at(-1).lineType = curr.value
+                    }
+                    break
+                }
+            }
+            curr = scanner.next()
+        }
+        return styles
     }
 
     var groupIs = function(code, value) {
