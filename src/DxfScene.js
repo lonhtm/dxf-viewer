@@ -61,6 +61,8 @@ const MAX_ANGLE = 10000
  * group 70 or 71 count can reach 32767, so a grid can otherwise ask for a billion instances.
  */
 const MAX_INSERT_GRID_CELLS = 100000
+/** Entities which inserts in blocks, and grids, may add to a drawing. */
+const MAX_COPIES = 500000
 
 /** Dash patterns of the common line types, used when the LTYPE table lacks the one an entity or
  * its layer names. In drawing units, for a line type scale of 1. A positive element is a dash, a
@@ -253,19 +255,27 @@ function GetInsertGridSize(entity) {
     }
 }
 
-/** Cells of the grid a MINSERT repeats its block over, as offsets from the insertion point along
- * the block reference's own axes: before its rotation is applied, and never scaled.
- *
- * @param {object} entity Raw DXF INSERT entity.
- * @returns {Array<{x: number, y: number}>} One offset per cell, the first one zero.
+/** @param {object} entity Raw DXF INSERT entity.
+ * @returns {number} Cells of its grid, 1 for a plain INSERT.
  * @throws {Error} When the grid has more than MAX_INSERT_GRID_CELLS cells.
  */
-function GetInsertGridOffsets(entity) {
+function CountInsertGridCells(entity) {
     const {columns, rows} = GetInsertGridSize(entity)
     if (columns * rows > MAX_INSERT_GRID_CELLS) {
         throw new Error(`MINSERT grid of ${columns} x ${rows} cells exceeds the limit of ` +
                         `${MAX_INSERT_GRID_CELLS}`)
     }
+    return columns * rows
+}
+
+/** Cells of the grid a MINSERT repeats its block over, as offsets from the insertion point along
+ * the block reference's own axes: before its rotation is applied, and never scaled.
+ *
+ * @param {object} entity Raw DXF INSERT entity.
+ * @returns {Array<{x: number, y: number}>} One offset per cell, the first one zero.
+ */
+function GetInsertGridOffsets(entity) {
+    const {columns, rows} = GetInsertGridSize(entity)
     const offsets = []
     for (let row = 0; row < rows; row++) {
         for (let column = 0; column < columns; column++) {
@@ -351,6 +361,8 @@ export class DxfScene {
         this.numEntitiesFiltered = 0
         /* Entities dropped because they are malformed, see _ProcessDxfEntity(). */
         this.numEntitiesSkipped = 0
+        /** Entities drawn for nested inserts and for the cells of grids. */
+        this.numCopies = 0
     }
 
     /** Build the scene from the provided parsed DXF.
@@ -2960,6 +2972,8 @@ export class DxfScene {
             /* All cells are resolved before any is processed, so a malformed one skips the whole
              * insert rather than leaving part of the grid behind.
              */
+            this._CountCopies(CountInsertGridCells(entity) *
+                              Math.max(block.data.entities?.length ?? 0, 1))
             const nestedContexts = GetInsertGridOffsets(entity).map(
                 offset => blockCtx.NestedBlockContext(block, entity, offset))
             if (!IsInheritedLayer(entity.layer)) {
@@ -2998,6 +3012,8 @@ export class DxfScene {
          * since this is the part which throws on a malformed entity.
          */
         const ctx = block.InstantiationContext()
+        /* The first one is in the file itself, so there may be any number of them. */
+        this._CountCopies(CountInsertGridCells(entity) - 1)
         const transforms = GetInsertGridOffsets(entity).map(
             offset => ctx.GetInsertionTransform(entity, offset))
 
@@ -3021,6 +3037,20 @@ export class DxfScene {
                 const batch = this._GetBatch(key)
                 batch.PushInstanceTransform(transform)
             }
+        }
+    }
+
+    /** Keep a small file from asking for more than a page can draw: blocks nested in blocks, or
+     * grids in grids, multiply. All inserts of the drawing share one limit, since a limit for each
+     * one would multiply as well.
+     * @param {number} count Entities to draw for an insert, all its cells together.
+     * @throws {Error} When there are too many, which skips this insert and all later ones which
+     *  need any: to go on with the smaller ones would take as long as to draw them.
+     */
+    _CountCopies(count) {
+        this.numCopies += count
+        if (count > 0 && this.numCopies > MAX_COPIES) {
+            throw new Error(`Copies of blocks exceed the limit of ${MAX_COPIES} entities`)
         }
     }
 
