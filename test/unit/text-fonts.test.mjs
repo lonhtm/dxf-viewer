@@ -10,7 +10,7 @@ import assert from "node:assert"
 import DxfParser from "../../src/parser/DxfParser.js"
 import {Build, Lines, Triangles} from "./annotation-drawing.mjs"
 
-const STYLES = "0 STYLE 5 F1 2 Signs 70 0 40 0 3 gdt.shx 0 STYLE 5 F2 2 PLAIN 70 0 40 0 3 txt"
+const STYLES = "0 STYLE 5 F1 2 Signs 70 0 40 0 FONT_GROUPS 0 STYLE 5 F2 2 PLAIN 70 0 40 0 3 txt"
 const HANDLES = {Signs: "F1", PLAIN: "F2"}
 const BLOCKS = style => `0 BLOCK 5 A3 330 B3 8 0 2 BALLOON 70 2 10 0 20 0 3 BALLOON
     0 ATTDEF 5 A5 8 0 10 0 20 0 40 1 1 A 2 TAG 3 P 7 ${style} 70 0 0 ENDBLK`
@@ -69,8 +69,9 @@ const WITHOUT_TEXT = [
     "XLINE"
 ]
 
-const Draw = (entity, style) => Build(entity, {
-    textStyles: STYLES, blocks: BLOCKS(style), style: `41 1 147 0.5 140 1 340 ${HANDLES[style]}`
+/** @param {string[]} fontGroups Lines of the style "Signs" which name its font. */
+const Draw = (entity, style, fontGroups = ["3", "gdt.shx"]) => Build(entity, {
+    textStyles: STYLES, fontGroups, blocks: BLOCKS(style), style: `41 1 147 0.5 140 1 340 ${HANDLES[style]}`
 })
 
 /** @returns {boolean} False when a character is missing or the entity was left out. */
@@ -110,16 +111,37 @@ for (const [kind, {code, styles}] of Object.entries(KINDS)) {
     }
 }
 
-test("a style without a font file names its TrueType font in its extended data", async () => {
-    const DrawIn = groups => Build("0 TEXT 8 0 10 0 20 0 40 1 1 nA 7 S", {
-        textStyles: `0 STYLE 5 F1 2 S 70 0 40 0 ${groups} 0 STYLE 5 F2 2 PLAIN 70 0 40 0 3 txt`
-    })
-    for (const name of ["GDT", "AIGDT"]) {
-        assert.ok(IsDrawn(await DrawIn(`1001 ACAD 1000 ${name} 1071 0`)), name)
+/* A style may leave its font file empty, or out, and name a TrueType font in its extended data. It
+ * is the string after "1001 ACAD", and other programs have strings of their own there.
+ */
+const TYPEFACES = {
+    "the file left out": ["1001", "ACAD", "1000", "GDT", "1071", "0"],
+    "the file left empty": ["3", "", "1001", "ACAD", "1000", "AIGDT", "1071", "0"],
+    "another string after it": ["3", "", "1001", "ACAD", "1000", "GDT", "1000", "Arial"],
+    "another program before": ["3", "", "1001", "OTHER", "1000", "Arial", "1001", "ACAD",
+                               "1000", "GDT"],
+    "another program after": ["3", "", "1001", "ACAD", "1000", "GDT", "1001", "OTHER",
+                              "1000", "Arial"]
+}
+const NO_TYPEFACES = {
+    "another font": ["3", "", "1001", "ACAD", "1000", "Arial", "1071", "0"],
+    "a file, which wins": ["3", "txt.shx", "1001", "ACAD", "1000", "GDT", "1071", "0"],
+    "a string of another program": ["3", "", "1001", "OTHER", "1000", "GDT"]
+}
+
+for (const [kind, {styles}] of Object.entries(KINDS)) {
+    for (const [source, Record] of Object.entries(styles)) {
+        test(`${kind}: the style names a typeface, by ${source}`, async () => {
+            const DrawIn = groups => Draw(Record("nA", "Signs"), "Signs", groups)
+            for (const [what, groups] of Object.entries(TYPEFACES)) {
+                assert.ok(IsDrawn(await DrawIn(groups)), what)
+            }
+            for (const [what, groups] of Object.entries(NO_TYPEFACES)) {
+                assert.ok((await DrawIn(groups)).scene.hasMissingChars, what)
+            }
+        })
     }
-    assert.ok(!IsDrawn(await DrawIn("1001 ACAD 1000 Arial 1071 0")), "another one")
-    assert.ok(!IsDrawn(await DrawIn("3 txt.shx 1001 ACAD 1000 GDT 1071 0")), "the file wins")
-})
+}
 
 test("a text without a style has the one named STANDARD", async () => {
     const {scene} = await Build("0 TEXT 8 0 10 0 20 0 40 1 1 n",

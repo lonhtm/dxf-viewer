@@ -786,6 +786,8 @@ DxfParser.prototype._parse = function(dxfString) {
         var styles = {}
         var style = {}
         var styleName
+        /* The program whose extended data is being read. */
+        let application = null
 
         log.debug("Style {")
         curr = scanner.next()
@@ -836,9 +838,15 @@ DxfParser.prototype._parse = function(dxfString) {
                 style.bigFont = curr.value
                 curr = scanner.next()
                 break
+            case 1001:
+                application = curr.value
+                curr = scanner.next()
+                break
             case 1000:
-                /* Only the first string is the name of a font. */
-                style.typeface ??= curr.value
+                /* The first string of AutoCAD's own is the name of a font. */
+                if (application === "ACAD") {
+                    style.typeface ??= curr.value
+                }
                 curr = scanner.next()
                 break
             case 1071:
@@ -852,6 +860,7 @@ DxfParser.prototype._parse = function(dxfString) {
                     log.debug("Style {")
                     style = {}
                     styleName = undefined
+                    application = null
                     curr = scanner.next()
                 }
                 break

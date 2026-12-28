@@ -12,12 +12,14 @@ import {TestFontFetcher} from "../scene-dump.mjs"
  * @param {{}} options
  * @param {string} options.style Groups of the dimension style STYLE.
  * @param {string} options.textStyles Records of the text style table.
+ * @param {string[]} options.fontGroups Lines in place of FONT_GROUPS, of which some may be empty.
  * @param {string} options.blocks
  * @param {string} options.header
  * @param {string} options.objects A whole section.
  * @returns {Promise<{scene: {}, primitives: object[]}>}
  */
 export async function Build(entities, {style = "41 1 147 0.5 140 1", blocks = "", textStyles = "",
+                                       fontGroups = [],
                                        header = "", objects = "", sceneOptions = {}} = {}) {
     const text = `
         0 SECTION 2 HEADER ${header} 0 ENDSEC
@@ -33,7 +35,8 @@ export async function Build(entities, {style = "41 1 147 0.5 140 1", blocks = ""
     console.warn = (...args) => warnings.push(args.join(" "))
     try {
         const scene = new DxfScene({sceneOptions})
-        await scene.Build(new DxfParser().parseSync(text.trim().split(/\s+/).join("\n") + "\n"),
+        await scene.Build(new DxfParser().parseSync(text.trim().split(/\s+/)
+            .flatMap(line => line === "FONT_GROUPS" ? fontGroups : [line]).join("\n") + "\n"),
                           [TestFontFetcher()])
         return {
             scene: scene.scene,
