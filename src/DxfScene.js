@@ -2254,15 +2254,21 @@ export class DxfScene {
     }
 
     /** @param {object} entity Raw DXF MULTILEADER entity.
+     * @param {?BlockContext} blockCtx
      * @returns {Array<{template: object, text: string}>} Values it gives to the attributes of its
-     *  block, each with the ATTDEF it stands in for.
+     *  block which are to be seen, each with the ATTDEF it stands in for. That one is on the layer
+     *  of the multileader where it takes the one of the insert.
      */
-    _GetMultiLeaderAttributes(entity) {
+    _GetMultiLeaderAttributes(entity, blockCtx = null) {
         const block = this.blocks.get(this.blockNames.get(entity.block?.handle))
         return (block?.data.entities ?? [])
-            .filter(({type, hidden}) => type === "ATTDEF" && !hidden)
-            .map(template => ({template, text: entity.attributes.get(template.handle)}))
-            .filter(({text}) => text)
+            .filter(({type}) => type === "ATTDEF")
+            .map(template => ({
+                template: IsInheritedLayer(template.layer) ?
+                    {...template, layer: entity.layer} : template,
+                text: entity.attributes.get(template.handle)
+            }))
+            .filter(({template, text}) => text && this._FilterEntity(template, blockCtx))
     }
 
     /** Render the values a multileader gives to the attributes of its block, such as the number in
@@ -2276,10 +2282,8 @@ export class DxfScene {
         }
         const insert = this._GetMultiLeaderInserts(entity, blockCtx).at(-1)
         const transform = block.DefinitionContext().GetInsertionTransform(insert)
-        for (const {template, text} of this._GetMultiLeaderAttributes(entity)) {
-            const isLayerOfInsert = IsInheritedLayer(template.layer)
+        for (const {template, text} of this._GetMultiLeaderAttributes(entity, blockCtx)) {
             const isColorOfInsert = template.colorIndex === 0
-            const owner = isLayerOfInsert ? {...template, layer: entity.layer} : template
             for (const glyph of this.textRenderer.Render({
                 text: this._GetShownText(template, text),
                 fontSize: template.textHeight ?? 1,
@@ -2289,8 +2293,8 @@ export class DxfScene {
                 widthFactor: template.scale,
                 hAlign: template.horizontalJustification,
                 vAlign: template.verticalJustification,
-                color: isColorOfInsert ? insert.color : this._GetEntityColor(owner, blockCtx),
-                layer: this._GetEntityLayer(owner, blockCtx)
+                color: isColorOfInsert ? insert.color : this._GetEntityColor(template, blockCtx),
+                layer: this._GetEntityLayer(template, blockCtx)
             })) {
                 glyph.vertices = TransformVertices(glyph.vertices, transform)
                 yield glyph

@@ -240,6 +240,32 @@ test("a multileader on a layer switched off is hidden with all it has", async ()
     assert.strictEqual(scene.bounds, null)
 })
 
+test("the value in a balloon is hidden by its layer, as the rest of the block is", async () => {
+    const options = {hidingLayerStates: ["off", "frozen"]}
+    for (const [layer, leaderLayer, isShown] of [
+        ["0", "0", true], ["RED", "0", true], ["OFF", "0", false], ["0", "RED", true]
+    ]) {
+        const blocks = BALLOON.replace("0 ATTDEF 5 A5 8 0", `0 ATTDEF 5 A5 8 ${layer}`)
+        const leader = MultiLeader({
+            layer: leaderLayer, context: Block("16 1 26 1 36 1 46 0"),
+            groups: "170 1 291 1 330 A5 177 1 44 0 302 AB"
+        })
+        const {primitives} = await Build(leader, {blocks, sceneOptions: options})
+        assert.strictEqual(Triangles(primitives).length > 0, isShown, `${layer} ${leaderLayer}`)
+        assert.strictEqual(Lines(primitives).length, 1, "the rest of the block")
+    }
+})
+
+test("the value in a balloon goes with a block inserted on a layer switched off", async () => {
+    const part = `${BALLOON} 0 BLOCK 8 0 2 PART 70 0 10 0 20 0 3 PART ` +
+        MultiLeader({context: Block("16 1 26 1 36 1 46 0"),
+                     groups: "170 1 291 1 330 A5 177 1 44 0 302 AB"}) + " 0 ENDBLK"
+    const {scene} = await Build("0 INSERT 8 OFF 2 PART 10 0 20 0", {
+        blocks: part, sceneOptions: {hidingLayerStates: ["off"]}
+    })
+    assert.strictEqual(scene.bounds, null)
+})
+
 test("one without its geometry is counted as skipped", async () => {
     const {scene} = await Build("0 MULTILEADER 8 0 340 AB 170 1")
     assert.strictEqual(scene.numEntitiesSkipped, 1)
