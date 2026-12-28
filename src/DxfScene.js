@@ -685,6 +685,9 @@ export class DxfScene {
                 this._ProcessInsert(insert, blockCtx)
             }
             return []
+        case "MESH":
+            renderEntities = this._DecomposeMesh(entity, blockCtx)
+            break
         case "MLINE":
             renderEntities = this._DecomposeMultiLine(entity, blockCtx)
             break
@@ -1830,6 +1833,31 @@ export class DxfScene {
         return new Matrix3().set(xAxis.x, yAxis.x, entity.position.x,
                                  xAxis.y, yAxis.y, entity.position.y,
                                  0, 0, 1)
+    }
+
+    /** The edges of the mesh as it is stored. A smooth one is shown by a CAD program with each face
+     * cut into smaller ones, which is not done here.
+     */
+    *_DecomposeMesh(entity, blockCtx) {
+        const edges = new Map()
+        for (const face of entity.faces) {
+            face.forEach((a, i) => {
+                const b = face[(i + 1) % face.length]
+                edges.set(a < b ? `${a} ${b}` : `${b} ${a}`, [a, b])
+            })
+        }
+        const vertices = Array.from(edges.values()).flat().map(i => {
+            CheckFinitePoint(entity.vertices[i], "mesh vertex")
+            return entity.vertices[i]
+        })
+        if (vertices.length > 0) {
+            yield new Entity({
+                type: Entity.Type.LINE_SEGMENTS,
+                vertices,
+                layer: this._GetEntityLayer(entity, blockCtx),
+                color: this._GetEntityColor(entity, blockCtx)
+            })
+        }
     }
 
     *_DecomposeMultiLine(entity, blockCtx) {

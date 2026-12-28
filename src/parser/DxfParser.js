@@ -13,6 +13,7 @@ import Insert from "./entities/insert.js"
 import Leader from "./entities/leader.js"
 import Line from "./entities/line.js"
 import LWPolyline from "./entities/lwpolyline.js"
+import Mesh from "./entities/mesh.js"
 import MLine from "./entities/mline.js"
 import MText from "./entities/mtext.js"
 import MultiLeader from "./entities/multileader.js"
@@ -49,6 +50,7 @@ function registerDefaultEntityHandlers(dxfParser) {
     dxfParser.registerEntityHandler(Leader)
     dxfParser.registerEntityHandler(Line)
     dxfParser.registerEntityHandler(LWPolyline)
+    dxfParser.registerEntityHandler(Mesh)
     dxfParser.registerEntityHandler(MLine)
     dxfParser.registerEntityHandler(MText)
     dxfParser.registerEntityHandler(MultiLeader)
