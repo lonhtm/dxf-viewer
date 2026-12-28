@@ -12,6 +12,7 @@ import dimStyleCodes from "./parser/DimStyleCodes.js"
 import {LinearDimension} from "./LinearDimension.js"
 import {GetArrowHeadShape} from "./ArrowHead.js"
 import {LayOutMultiLine} from "./MultiLine.js"
+import {FillWideSegments} from "./WidePolyline.js"
 import {GetToleranceTexts, LayOutTolerance} from "./Tolerance.js"
 import colorTable from "./parser/AutoCadColorIndex.js"
 import {HatchCalculator, HatchStyle} from "./HatchCalculator.js"
@@ -2963,6 +2964,8 @@ export class DxfScene {
         }
         const color = this._GetEntityColor(entity, blockCtx)
         const layer = this._GetEntityLayer(entity, blockCtx)
+        /* Beside the line in its middle, which is all there is of a segment without a width. */
+        yield* this._GenerateWidePolyline(entity, entityVertices, layer, color, blockCtx)
         const _this = this
         let startIdx = 0
         let curPlainLine = this._IsPlainLine(entityVertices[0])
@@ -3059,6 +3062,76 @@ export class DxfScene {
                 yield* CommitSegment(vIdx)
             }
         }
+    }
+
+    /** Fill the segments of a polyline which have a width.
+     * @param {object} entity Raw DXF LWPOLYLINE or POLYLINE entity.
+     * @param {object[]} entityVertices The ones it is drawn through.
+     * @param {?string} layer
+     * @param {number} color
+     * @param {?BlockContext} blockCtx
+     * @returns {Generator<Entity>}
+     */
+    *_GenerateWidePolyline(entity, entityVertices, layer, color, blockCtx) {
+        const GetWidth = (vertex, name) => entity.width ?? vertex[name] ?? entity[name] ?? 0
+        const segments = []
+        let hasThinSegments = false
+        const count = entity.shape ? entityVertices.length : entityVertices.length - 1
+        for (let i = 0; i < count; i++) {
+            const start = entityVertices[i]
+            const end = entityVertices[(i + 1) % entityVertices.length]
+            const startWidth = GetWidth(start, "startWidth")
+            const endWidth = GetWidth(start, "endWidth")
+            if (!(startWidth > 0 || endWidth > 0)) {
+                hasThinSegments = true
+                continue
+            }
+            const points = [start]
+            if (start.bulge) {
+                this._GenerateBulgeVertices(points, start, end, start.bulge)
+            } else {
+                points.push(end)
+            }
+            const steps = points.length - 1
+            for (let j = 0; j < steps; j++) {
+                segments.push({
+                    start: points[j],
+                    end: points[j + 1],
+                    startWidth: startWidth + (endWidth - startWidth) * j / steps,
+                    endWidth: startWidth + (endWidth - startWidth) * (j + 1) / steps
+                })
+            }
+        }
+        if (segments.length === 0) {
+            return
+        }
+        const lineType = this._GetLineType(entity, null, blockCtx)
+        const width = segments[0].startWidth
+        const isEven = !hasThinSegments &&
+            segments.every(s => s.startWidth === width && s.endWidth === width)
+        const {vertices, indices} = FillWideSegments(lineType !== 0 && isEven ?
+            this._DashWideSegments(entity, segments, lineType) : segments)
+        yield new Entity({type: Entity.Type.TRIANGLES, vertices, indices, layer, color})
+    }
+
+    /** @returns {WideSegment[]} What the line type leaves of segments of one width. */
+    _DashWideSegments(entity, segments, lineType) {
+        const line = new Entity({
+            type: Entity.Type.POLYLINE,
+            vertices: [segments[0].start, ...segments.map(({end}) => end)],
+            lineType
+        })
+        line.Validate()
+        this._DashEntity(line, (entity.lineTypeScale ?? 1) * this.lineTypeScale)
+        if (line.type !== Entity.Type.LINE_SEGMENTS) {
+            return segments
+        }
+        const {startWidth, endWidth} = segments[0]
+        const dashes = []
+        for (let i = 0; i < line.vertices.length; i += 2) {
+            dashes.push({start: line.vertices[i], end: line.vertices[i + 1], startWidth, endWidth})
+        }
+        return dashes
     }
 
     *_DecomposePolyfaceMesh(entity, blockCtx = null) {

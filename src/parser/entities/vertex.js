@@ -24,8 +24,10 @@ EntityParser.prototype.parseEntity = function(scanner, curr) {
             entity.z = curr.value
             break
         case 40: // start width
+            entity.startWidth = curr.value
             break
         case 41: // end width
+            entity.endWidth = curr.value
             break
         case 42: // bulge
             if (curr.value != 0) {
