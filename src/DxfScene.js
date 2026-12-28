@@ -31,7 +31,7 @@ const SPLINE_SUBDIVISION = 4
 /** Segments between two fit points of a closed spline. */
 const CLOSED_SPLINE_SUBDIVISION = 16
 /** Segments between two vertices of a leader drawn as a spline. */
-const LEADER_SPLINE_SUBDIVISION = 16
+const LEADER_SPLINE_SUBDIVISION = 32
 /** Limit hatch lines number to some reasonable value to mitigate hanging and out-of-memory issues
  * on bad files.
  */
@@ -188,6 +188,7 @@ export class DxfScene {
         this.blockNames = new Map()
         /** Indexed by dimension style name, value is DIMSTYLE object from parsed DXF. */
         this.dimStyles = new Map()
+        this.dimStylesByUpperName = new Map()
         /** Indexed by variable name (without leading '$'). */
         this.vars = new Map()
         this.fontStyles = new Map()
@@ -239,6 +240,7 @@ export class DxfScene {
         if (dxf.tables && dxf.tables.dimstyle) {
             for (const [, style] of Object.entries(dxf.tables.dimstyle.dimStyles)) {
                 this.dimStyles.set(style.name, style)
+                this.dimStylesByUpperName.set(style.name?.toUpperCase(), style)
             }
         }
 
@@ -2320,14 +2322,15 @@ export class DxfScene {
         return null
     }
 
-    /** Get a dimension style variable for an entity which is not a dimension. Differs from
-     * _GetDimStyleValue() in what a variable missing in the style means.
+    /** Get a dimension style variable for an entity which is not a dimension. Unlike
+     * _GetDimStyleValue(), it finds a style whatever the case of its name, and takes a variable
+     * the style does not hold for AutoCAD's default. The header is not asked: it holds the values
+     * for the next dimension to be made.
      * @param {string} valueName
      * @param {object} entity
      * @returns {*}
      */
     _GetAnnotationStyleValue(valueName, entity) {
-        const style = this.dimStyles.get(entity.styleName)
         if (valueName === "DIMLDRBLK") {
             const handle = this._GetDimStyleOverride("DIMLDRBLK_handle", entity)
             if (handle !== undefined) {
@@ -2338,10 +2341,8 @@ export class DxfScene {
         if (override !== undefined) {
             return override
         }
-        if (style) {
-            return style[valueName] ?? OMITTED_DIM_STYLE_VALUES[valueName]
-        }
-        return this.vars.get(valueName) ?? OMITTED_DIM_STYLE_VALUES[valueName]
+        const style = this.dimStylesByUpperName.get(entity.styleName?.toUpperCase())
+        return style?.[valueName] ?? OMITTED_DIM_STYLE_VALUES[valueName]
     }
 
     /**

@@ -54,6 +54,16 @@ test("what a style leaves out has AutoCAD's value for it, not the one of the hea
     assert.deepStrictEqual(Lines(primitives), [[[0.18, 0], [40, 0]]])
 })
 
+test("the style is found whatever the case of its name, and needs not be there", async () => {
+    const level = [[0, 0], [40, 0]]
+    const options = {style: "41 3", header: "9 $DIMASZ 40 5"}
+    for (const [name, start] of [["style", 3], ["Style", 3], ["OTHER", 0.18]]) {
+        const leader = Leader("71 1 73 3", level).replace("3 STYLE", `3 ${name}`)
+        assert.deepStrictEqual(Lines((await Build(leader, options)).primitives),
+                               [[[start, 0], [40, 0]]], name)
+    }
+})
+
 test("an annotative leader is as large as its text", async () => {
     const {primitives} = await Build(Leader("71 1 73 0 74 0 40 3 41 8", [[0, 0], [40, 0]]),
                                      {style: "40 0 41 1 140 1 147 0.5"})
@@ -75,13 +85,13 @@ test("the line goes on under a text above it", async () => {
 test("a splined leader passes through its points and ends towards its text", async () => {
     const {primitives} = await Build(Leader("71 0 72 1 73 0 74 0 41 8"))
     const [line] = Lines(primitives)
-    assert.strictEqual(line.length, 33)
-    assert.deepStrictEqual([line[0], line[32]], [[0, 0], [50, 40]])
+    assert.strictEqual(line.length, 65)
+    assert.deepStrictEqual([line[0], line[64]], [[0, 0], [50, 40]])
     assert.ok(line.some(([x, y]) => Math.hypot(x - 30, y - 40) < 1), "passes through the middle")
     const [a, b] = line.slice(-2)
     assert.ok(Math.abs(b[1] - a[1]) < 0.05 * (b[0] - a[0]), "ends level")
     /* ezdxf: fit_points_to_cad_cv() of the points, with tangents (3, 4) and (1, 0) */
-    for (const [i, x, y] of [[8, 9.3625, 16.275], [16, 18.9, 32.2], [24, 32.281, 40.438]]) {
+    for (const [i, x, y] of [[16, 9.3625, 16.275], [32, 18.9, 32.2], [48, 32.281, 40.438]]) {
         assert.ok(Math.hypot(line[i][0] - x, line[i][1] - y) < 0.002, `point ${i}: ${line[i]}`)
     }
 })
