@@ -119,6 +119,18 @@ test("layer 0 is taken from the nearest insert which is not on it", async () => 
     }), [1, 2])
 })
 
+test("every cell of a grid is shown by the layer of its insert, nested or not", async () => {
+    const Grid = (layer, name) => `${Insert(layer, name)} 70 1 71 3 44 0 45 100`
+    const cells = [0, 100, 200]
+    for (const [layer, expected] of [["ON", [1, 2]], ["OFF", [2]], ["FROZEN", []]]) {
+        const lines = cells.flatMap(y => expected.map(line => y + line))
+        assert.deepStrictEqual(await Shown([Grid(layer, "B")], {blocks: [MIXED]}), lines, layer)
+        assert.deepStrictEqual(await Shown([Insert("ON", "A")], {
+            blocks: [MIXED, Block("A", Grid(layer, "B"))]
+        }), lines, `nested on ${layer}`)
+    }
+})
+
 test("a block which holds itself is still left at its first turn", async () => {
     assert.deepStrictEqual(await Shown([Insert("OFF", "R")], {
         blocks: [Block("R", Line("ON", 1), Insert("0", "R", 5))]
