@@ -4,7 +4,7 @@ import {ShapeUtils} from "three/src/extras/ShapeUtils.js"
 import {Matrix3, Vector2} from "three"
 import {MatrixRotateCW, MatrixScale, MatrixTranslate} from "./math/utils.js"
 import {GetSymbolGlyph} from "./SymbolFont.js"
-import {MTextFormatParser} from "./MTextFormatParser.js"
+import {FlattenScopes, MTextFormatParser} from "./MTextFormatParser.js"
 import {DefaultTextOptions} from "./TextRendererOptions.js"
 
 /** Brings the typedef into scope for the type checker. jsdoc ignores the tag and still
@@ -638,22 +638,13 @@ class TextBox {
      */
     FeedText(formattedText) {
         /* For now advanced formatting is not implemented so scopes are just flattened. */
-        function *FlattenItems(items) {
-            for (const item of items) {
-                if (item.type === MTextFormatParser.EntityType.SCOPE) {
-                    yield *FlattenItems(item.content)
-                } else {
-                    yield item
-                }
-            }
-        }
 
         /* Null is default alignment which depends on attachment point. */
         let curAlignment = null
         /* Null for default color which depends on entity color attributes. */
         let curColor = null
 
-        for (const item of FlattenItems(formattedText)) {
+        for (const item of FlattenScopes(formattedText)) {
             switch (item.type) {
 
             case MTextFormatParser.EntityType.TEXT:

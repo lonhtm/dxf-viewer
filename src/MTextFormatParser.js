@@ -50,7 +50,10 @@ const breakFormats = new Set([
     "P", "X", "N"
 ])
 
-const NUMBER_ARGUMENT = /\s*[-+]?[\d.]*(e[-+]?\d+)?x?\s*;/iy
+/* No part of these may take a character which the one after it takes as well: a long run of it,
+ * with no ";" behind, would be shared out between them in every way there is.
+ */
+const NUMBER_ARGUMENT = /\s*(?:[-+\d.][\d.]*(?:e[-+]?\d+)?x?\s*)?;/iy
 const FONT_ARGUMENT = /[^\\{};]*;/y
 
 /** What format codes with an argument have after their letter. Anything else is no such code, and
@@ -72,6 +75,26 @@ const validEscapes = new Set([
 const stackDividers = new Set([
     "^", "/", "#"
 ])
+
+/** Go through what a parser made of a text in its order, without the scopes. They are not followed
+ * by recursion: a text may open more of them than there is room for on the stack.
+ *
+ * @param {MTextFormatEntity[]} items
+ * @returns {Generator<MTextFormatEntity>}
+ */
+export function* FlattenScopes(items) {
+    const stack = [items[Symbol.iterator]()]
+    while (stack.length > 0) {
+        const {value, done} = stack.at(-1).next()
+        if (done) {
+            stack.pop()
+        } else if (value.type === EntityType.SCOPE) {
+            stack.push(value.content[Symbol.iterator]())
+        } else {
+            yield value
+        }
+    }
+}
 
 export class MTextFormatParser {
 
@@ -402,47 +425,40 @@ export class MTextFormatParser {
         /* Turned into one space, or none beside another and at the ends. */
         const GAP = "\0"
 
-        function Join(items) {
-            return items.map(item => {
-                switch (item.type) {
-                case EntityType.TEXT:
-                    return item.content
-                case EntityType.SCOPE:
-                    return Join(item.content)
-                case EntityType.STACK:
-                    return GAP + item.numerator + (item.divider === "^" ? GAP : "/") +
-                        item.denominator + GAP
-                case EntityType.PARAGRAPH:
-                case EntityType.TAB:
-                    return GAP
-                case EntityType.NON_BREAKING_SPACE:
-                    return " "
-                default:
-                    return ""
-                }
-            }).join("")
+        const parts = []
+        for (const item of FlattenScopes(this.GetContent())) {
+            switch (item.type) {
+            case EntityType.TEXT:
+                parts.push(item.content)
+                break
+            case EntityType.STACK:
+                parts.push(GAP, item.numerator, item.divider === "^" ? GAP : "/",
+                           item.denominator, GAP)
+                break
+            case EntityType.PARAGRAPH:
+            case EntityType.TAB:
+                parts.push(GAP)
+                break
+            case EntityType.NON_BREAKING_SPACE:
+                parts.push(" ")
+                break
+            }
         }
 
-        return Join(this.GetContent()).replace(/^\0+|\0+$/g, "").replace(/ ?\0+ ?/g, " ")
+        return parts.join("").replace(/ ?\0+ ?/g, GAP).replace(/^\0|\0$/g, "")
+            .replaceAll(GAP, " ")
     }
 
     /** Return only text chunks in a flattened sequence of strings. */
     *GetText() {
-
-        function *TraverseItems(items) {
-            for (const item of items) {
-                if (item.type === EntityType.TEXT) {
-                    yield item.content
-                } else if (item.type === EntityType.STACK) {
-                    yield item.numerator
-                    yield item.denominator
-                } else if (item.type === EntityType.SCOPE) {
-                    yield *TraverseItems(item.content)
-                }
+        for (const item of FlattenScopes(this.GetContent())) {
+            if (item.type === EntityType.TEXT) {
+                yield item.content
+            } else if (item.type === EntityType.STACK) {
+                yield item.numerator
+                yield item.denominator
             }
         }
-
-        yield *TraverseItems(this.GetContent())
     }
 }
 

@@ -86,15 +86,21 @@ DxfArrayScanner.prototype.GetPosition = function() {
     return this._pointer
 }
 
-/** Name of an entity, or of what ends a section or a block: anything but a number. */
-const NAME_RE = /^\s*\S*[A-Z]{2}\S*\s*$/i
+/** @param {string} line
+ * @returns {boolean} True for the name of an entity, or of what ends a section or a block: one
+ *  word, which is no number.
+ */
+function IsName(line) {
+    const word = line.trim()
+    return /[A-Z]{2}/i.test(word) && !/\s/.test(word)
+}
 
 /** @param {{code: Number, value: *}} group
  * @returns {boolean} False for a group 0 which is none: a value read as a code, because a line is
  *  missing before it.
  */
 export function IsEntityStart(group) {
-    return group.code === 0 && NAME_RE.test(group.value)
+    return group.code === 0 && IsName(group.value)
 }
 
 /** Go to the group 0 which ends an entity, from any place in it. Used when the entity can not be
@@ -109,7 +115,7 @@ export function IsEntityStart(group) {
 DxfArrayScanner.prototype.SkipEntity = function(position) {
     const data = this._data
     let end = position
-    while (end < data.length - 1 && !(data[end].trim() === "0" && NAME_RE.test(data[end + 1]))) {
+    while (end < data.length - 1 && !(data[end].trim() === "0" && IsName(data[end + 1]))) {
         end++
     }
     const groups = new Map()

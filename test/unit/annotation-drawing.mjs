@@ -73,13 +73,17 @@ export function Triangles(primitives) {
         .map(({vertices}) => vertices.map(p => p.map(Round)))
 }
 
+/** Milliseconds in which the growth of a task can not be told from what else the machine does. */
+const QUICK = 20
+
 /** Checks that the time of a task grows with its size and not with the square of it, whatever else
  * the machine is doing: the fastest of a few runs is taken, of a size and of eight times as much.
  *
  * @param {function(number)} Run
  * @param {number} size
+ * @param {string} name Start of the message when it does not.
  */
-export async function CheckLinearTime(Run, size) {
+export async function CheckLinearTime(Run, size, name = "") {
     async function Fastest(size) {
         let fastest = Infinity
         for (let i = 0; i < 5; i++) {
@@ -90,7 +94,12 @@ export async function CheckLinearTime(Run, size) {
         return fastest
     }
     await Run(size)
+    const start = performance.now()
+    await Run(size * 8)
+    if (performance.now() - start < QUICK) {
+        return
+    }
     const growth = await Fastest(size * 8) / await Fastest(size)
     /* 8 when it is linear, 64 when it is quadratic. */
-    assert.ok(growth < 28, `eight times the size takes ${growth.toFixed(1)} times as long`)
+    assert.ok(growth < 28, `${name}eight times the size takes ${growth.toFixed(1)} times as long`)
 }

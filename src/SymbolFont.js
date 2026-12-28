@@ -9,6 +9,8 @@ import {ShapeUtils, Vector2} from "three"
 
 /** The names a text or a style gives, with the line widths of the font and its file extension. */
 const SYMBOL_FONT_RE = /^(ai|am)?gdt(ans)?(_iv\d+|_*)(\.(shx|ttf))?$/i
+/** No name of a font is longer. It is compared for every part of a text. */
+const MAX_FONT_NAME_LENGTH = 256
 /** Such a font of another program has other letters. SolidWorks has one, SWGDT. */
 const OTHER_SYMBOL_FONT_RE = /gdt/i
 
@@ -154,7 +156,7 @@ const noteSymbols = new Map(Object.entries({
  * @returns {boolean} True for a font whose letters are known.
  */
 export function IsSymbolFont(name) {
-    return SYMBOL_FONT_RE.test(name?.trim() ?? "")
+    return (name?.length ?? 0) <= MAX_FONT_NAME_LENGTH && SYMBOL_FONT_RE.test(name?.trim() ?? "")
 }
 
 /** Turn the letters of a text which are symbols in its font into code points of their own.
@@ -165,7 +167,9 @@ export function IsSymbolFont(name) {
  */
 export function EncodeSymbols(text, fontName) {
     const isKnown = IsSymbolFont(fontName)
-    if (!isKnown && !OTHER_SYMBOL_FONT_RE.test(fontName ?? "")) {
+    const isOther = !isKnown &&
+        OTHER_SYMBOL_FONT_RE.test(fontName?.slice(0, MAX_FONT_NAME_LENGTH) ?? "")
+    if (!isKnown && !isOther) {
         return text
     }
     /* What lies above ASCII in the font are symbols as well, except for the characters which a
