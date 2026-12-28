@@ -61,6 +61,10 @@ const MAX_ANGLE = 10000
  * group 70 or 71 count can reach 32767, so a grid can otherwise ask for a billion instances.
  */
 const MAX_INSERT_GRID_CELLS = 100000
+/** How much a RAY or an XLINE may be off a horizontal or vertical one, and may lie outside of the
+ * drawing, relative to the size of either.
+ */
+const ENDLESS_LINE_TOLERANCE = 1e-9
 /** Entities which inserts in blocks, and grids, may add to a drawing. */
 const MAX_COPIES = 500000
 
@@ -2010,12 +2014,16 @@ export class DxfScene {
         if (blockCtx || !this.bounds || !position || !direction) {
             return
         }
+        const length = Math.hypot(direction.x, direction.y)
+        /* Room for what programs round: one along the edge is not to be cut off by it. */
+        const margin = ENDLESS_LINE_TOLERANCE * Math.max(
+            ...Object.values(this.bounds).map(Math.abs), 1)
         let start = type === "RAY" ? 0 : -Infinity
         let end = Infinity
         for (const [axis, min, max] of [["x", this.bounds.minX, this.bounds.maxX],
                                         ["y", this.bounds.minY, this.bounds.maxY]]) {
-            if (direction[axis] === 0) {
-                if (position[axis] < min || position[axis] > max) {
+            if (Math.abs(direction[axis]) <= ENDLESS_LINE_TOLERANCE * length) {
+                if (position[axis] < min - margin || position[axis] > max + margin) {
                     return
                 }
                 continue

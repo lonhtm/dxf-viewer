@@ -28,6 +28,17 @@ test("a ray starts where it starts", async () => {
     assert.deepStrictEqual(await Draw("RAY", [-10, 5], [-1, 0]), [])
 })
 
+test("one along the edge of the drawing is whole, however a program rounds", async () => {
+    /* 6.123e-17 is what the cosine of a right angle comes to. */
+    for (const cosine of ["6.123e-17", "-6.123e-17", "0"]) {
+        assert.deepStrictEqual(await Draw("XLINE", [0, 5], [cosine, 1]), [[[0, 0], [0, 20]]])
+        assert.deepStrictEqual(await Draw("XLINE", [40, 5], [cosine, 1]), [[[40, 0], [40, 20]]])
+        assert.deepStrictEqual(await Draw("XLINE", [10, 20], [1, cosine]), [[[0, 20], [40, 20]]])
+        assert.deepStrictEqual(await Draw("RAY", ["-1e-9", 5], [cosine, 1]), [[[0, 5], [0, 20]]])
+        assert.deepStrictEqual(await Draw("XLINE", [-1, 5], [cosine, 1]), [])
+    }
+})
+
 test("one which passes the drawing by is not drawn", async () => {
     assert.deepStrictEqual(await Draw("XLINE", [0, 30], [1, 0]), [])
     assert.deepStrictEqual(await Draw("XLINE", [0, 30], [1, 1]), [])
