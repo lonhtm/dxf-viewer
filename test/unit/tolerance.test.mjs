@@ -53,7 +53,7 @@ test("special characters are decoded", () => {
 
 test("what is not known fails the whole frame", () => {
     assert.throws(() => ParseTolerance(Gdt("v")), /Unknown tolerance symbol/)
-    assert.throws(() => ParseTolerance("{\\Famgdt;j}"), /Unknown font/)
+    assert.throws(() => ParseTolerance("{\\Fswgdt;j}"), /Unknown font/)
     assert.throws(() => ParseTolerance("\\S1^2;"), /Unknown format code/)
     assert.throws(() => ParseTolerance("\\Fgdt"), /Unfinished format code/)
 })

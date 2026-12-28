@@ -9,17 +9,19 @@ import {TestFontFetcher} from "../scene-dump.mjs"
 /** @param {string} entities Group codes and values separated by spaces.
  * @param {{}} options
  * @param {string} options.style Groups of the dimension style STYLE.
+ * @param {string} options.textStyles Records of the text style table.
  * @param {string} options.blocks
  * @param {string} options.header
  * @param {string} options.objects A whole section.
  * @returns {Promise<{scene: {}, primitives: object[]}>}
  */
-export async function Build(entities, {style = "41 1 147 0.5 140 1", blocks = "",
+export async function Build(entities, {style = "41 1 147 0.5 140 1", blocks = "", textStyles = "",
                                        header = "", objects = "", sceneOptions = {}} = {}) {
     const text = `
         0 SECTION 2 HEADER ${header} 0 ENDSEC
         0 SECTION 2 TABLES 0 TABLE 2 LAYER
         0 LAYER 2 0 70 0 62 7 0 LAYER 2 OFF 70 0 62 -1 0 LAYER 2 RED 70 0 62 1 0 ENDTAB
+        0 TABLE 2 STYLE ${textStyles} 0 ENDTAB
         0 TABLE 2 DIMSTYLE 0 DIMSTYLE 2 STYLE ${style} 0 ENDTAB 0 ENDSEC
         0 SECTION 2 BLOCKS ${blocks} 0 ENDSEC
         0 SECTION 2 ENTITIES ${entities} 0 ENDSEC ${objects} 0 EOF`

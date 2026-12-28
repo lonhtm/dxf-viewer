@@ -3,6 +3,7 @@ import {ShapePath} from "three/src/extras/core/ShapePath.js"
 import {ShapeUtils} from "three/src/extras/ShapeUtils.js"
 import {Matrix3, Vector2} from "three"
 import {MatrixRotateCW, MatrixScale, MatrixTranslate} from "./math/utils.js"
+import {GetSymbolGlyph} from "./SymbolFont.js"
 import {MTextFormatParser} from "./MTextFormatParser.js"
 import {DefaultTextOptions} from "./TextRendererOptions.js"
 
@@ -175,6 +176,9 @@ export class TextRenderer {
                 /* Control character. */
                 continue
             }
+            if (GetSymbolGlyph(char)) {
+                continue
+            }
             const HasChar = font => font.HasChar(char) ||
                 (SUBSTITUTE_CHARS.has(char) && font.HasChar(SUBSTITUTE_CHARS.get(char)))
             let found = false
@@ -299,6 +303,10 @@ export class TextRenderer {
     }
 
     _CreateCharShape(char) {
+        const symbol = GetSymbolGlyph(char)
+        if (symbol) {
+            return new SymbolShape(symbol)
+        }
         for (const font of this.fonts) {
             const path = font.GetCharPath(char)
             if (path) {
@@ -396,6 +404,18 @@ class CharShape {
         return this.vertices.map(v => v.clone().multiplyScalar(size).add(position))
     }
 }
+
+/** Shape of a symbol which is drawn without a font. */
+class SymbolShape extends CharShape {
+    /** @param {SymbolGlyph} glyph */
+    constructor(glyph) {
+        super(SymbolShape.FONT, {advance: glyph.advance, bounds: glyph.bounds, path: null}, null)
+        this.vertices = glyph.vertices
+        this.indices = glyph.indices
+    }
+}
+
+SymbolShape.FONT = {GetKerning: () => 0}
 
 class Font {
     constructor(data) {

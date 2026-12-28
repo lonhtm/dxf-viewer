@@ -9,6 +9,7 @@ import {
 import {TextRenderer, ParseSpecialChars, HAlign, VAlign} from "./TextRenderer.js"
 import {DefaultTextOptions} from "./TextRendererOptions.js"
 import {RBTree} from "./RBTree.js"
+import {EncodeSymbols} from "./SymbolFont.js"
 import {MTextFormatParser} from "./MTextFormatParser.js"
 import dimStyleCodes from "./parser/DimStyleCodes.js"
 import {LinearDimension} from "./LinearDimension.js"
@@ -590,7 +591,7 @@ export class DxfScene {
         /** @returns {string[]} The strings a text entity renders. */
         const GetTexts = (entity) => {
             if (entity.type === "TEXT" || entity.type === "ATTRIB" || entity.type === "ATTDEF") {
-                return [ParseSpecialChars(entity.text)]
+                return [this._GetShownText(entity)]
             }
             if (IsMultiLeader(entity)) {
                 const texts = Array.from(entity.attributes.values(),
@@ -601,10 +602,11 @@ export class DxfScene {
                 return texts
             }
             if (entity.type === "MTEXT") {
-                const parser = new MTextFormatParser()
-                parser.Parse(entity.text)
-                //XXX formatted MTEXT may specify some fonts explicitly, this is not yet supported
-                return Array.from(parser.GetText(), text => ParseSpecialChars(text))
+                const parser = new MTextFormatParser(this._GetEntityTextStyle(entity)?.font)
+                parser.Parse(ParseSpecialChars(entity.text))
+                //XXX formatted MTEXT may specify some fonts explicitly, which is only supported for
+                // the font of the drawing symbols
+                return Array.from(parser.GetText())
             }
             if (entity.type === "TOLERANCE") {
                 return GetToleranceTexts(entity.text)
@@ -1234,7 +1236,7 @@ export class DxfScene {
          */
 
         yield* this.textRenderer.Render({
-            text: ParseSpecialChars(entity.text),
+            text: this._GetShownText(entity),
             fontSize: entity.textHeight * entity.scale,
             startPos: entity.startPoint,
             endPos: entity.endPoint,
@@ -1439,7 +1441,7 @@ export class DxfScene {
         const style = this._GetEntityTextStyle(entity)
         const fixedHeight = style?.fixedTextHeight === 0 ? null : style?.fixedTextHeight
         yield* this.textRenderer.Render({
-            text: ParseSpecialChars(entity.text),
+            text: this._GetShownText(entity),
             fontSize: entity.textHeight ?? (fixedHeight ?? 1),
             startPos: entity.startPoint,
             endPos: entity.endPoint,
@@ -1459,7 +1461,7 @@ export class DxfScene {
         const color = this._GetEntityColor(entity, blockCtx)
         const style = this._GetEntityTextStyle(entity)
         const fixedHeight = style?.fixedTextHeight === 0 ? null : style?.fixedTextHeight
-        const parser = new MTextFormatParser()
+        const parser = new MTextFormatParser(style?.font)
         parser.Parse(ParseSpecialChars(entity.text))
 
         let position = entity.position
@@ -2197,7 +2199,7 @@ export class DxfScene {
             const isColorOfInsert = template.colorIndex === 0
             const owner = isLayerOfInsert ? {...template, layer: entity.layer} : template
             for (const glyph of this.textRenderer.Render({
-                text: ParseSpecialChars(text),
+                text: this._GetShownText({text, textStyle: template.textStyle}),
                 fontSize: template.textHeight ?? 1,
                 startPos: template.startPoint,
                 endPos: template.endPoint,
@@ -3603,14 +3605,20 @@ export class DxfScene {
         return blockCtx ? null : "0"
     }
 
+    /** @param {object} entity Raw DXF TEXT, ATTRIB or ATTDEF entity.
+     * @returns {string} Its text with special characters and symbols resolved.
+     */
+    _GetShownText(entity) {
+        const font = this._GetEntityTextStyle(entity)?.font
+        return EncodeSymbols(ParseSpecialChars(entity.text), font)
+    }
+
     /** @returns {?object} Text style record from the STYLE table, null if the entity names
      *  none or it is not found.
      */
     _GetEntityTextStyle(entity) {
-        if (entity.hasOwnProperty("styleName")) {
-            return this.fontStyles.get(entity.styleName) ?? null
-        }
-        return null
+        /* Attributes hold it by another name. */
+        return this.fontStyles.get(entity.styleName ?? entity.textStyle) ?? null
     }
 
     /** The OCS Z of the plane a DIMENSION lies in. The text midpoint is in OCS and carries it,

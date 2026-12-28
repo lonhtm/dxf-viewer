@@ -1,132 +1,17 @@
 /** Feature control frames: the content of TOLERANCE entities, and their layout.
  *
- * The symbols are drawn here as strokes, because they come from AutoCAD's font gdt.shx, which no
- * other font can stand in for: its letters would be read as letters. A symbol which is not known
- * for certain fails the whole entity, since a frame with a wrong or a missing symbol states another
- * tolerance than the drawing does.
+ * A symbol which is not known for certain fails the whole entity, since a frame with a wrong or a
+ * missing symbol states another tolerance than the drawing does.
  */
+import {IsSymbolFont, symbols} from "./SymbolFont.js"
 import {ParseSpecialChars} from "./TextRenderer.js"
 
-/** Font of the symbols, as named by a file or a text style: gdt, gdt.shx, and its line widths. */
-const SYMBOL_FONT_RE = /^gdt(_iv\d+)?(\.shx)?$/i
 /** Height of a row, in heights of its text. */
 const ROW_HEIGHT = 2
 /** Space on each side of the content of a cell, in heights of its text. */
 const CELL_PADDING = 0.5
 /** Space between the parts of a cell, in heights of its text. */
 const ITEM_GAP = 0.2
-
-const CIRCLE_SEGMENTS = 48
-const SLANT = 1 / Math.tan(Math.PI / 3)
-
-/** @typedef {object} ToleranceSymbol
- * @property {number} width
- * @property {number[][][]} lines Points of polylines.
- * @property {number[][][]} areas Points of filled triangles.
- *
- * Units are text heights, with zero in the middle of the height of the text and on the left edge.
- */
-
-/** @returns {number[][]} Points of an arc. A whole circle ends in its first point. */
-function Arc(cx, cy, r, from = 0, to = 360, segments = CIRCLE_SEGMENTS) {
-    return Array.from({length: segments + 1}, (_, i) => {
-        const a = (from + (to - from) * i / segments) * Math.PI / 180
-        return [cx + r * Math.cos(a), cy + r * Math.sin(a)]
-    })
-}
-
-/** An arrow at 45 degrees, as both runout symbols have it. */
-function RunoutArrow(x) {
-    const d = 0.55 / Math.SQRT2
-    const w = 0.13 / Math.SQRT2
-    return {
-        line: [[x, -0.6], [x + 1.2, 0.6]],
-        area: [[x + 1.2, 0.6], [x + 1.2 - d - w, 0.6 - d + w], [x + 1.2 - d + w, 0.6 - d - w]]
-    }
-}
-
-function Letter(...strokes) {
-    return {width: 1.5, lines: [Arc(0.75, 0, 0.75), ...strokes], areas: []}
-}
-
-const runout = RunoutArrow(0)
-const secondRunout = RunoutArrow(0.8)
-
-/** Indexed by letter of the font gdt.shx.
- * @type {Map<string, ToleranceSymbol>}
- */
-const symbols = new Map(Object.entries({
-    /* Angularity */
-    a: {width: 1.5, lines: [[[1.3, 0.43], [0, -0.43], [1.5, -0.43]]]},
-    /* Perpendicularity */
-    b: {width: 1.4, lines: [[[0, -0.6], [1.4, -0.6]], [[0.7, -0.6], [0.7, 0.6]]]},
-    /* Flatness */
-    c: {
-        width: 1.2 + 0.8 * SLANT,
-        lines: [[[0, -0.4], [1.2, -0.4], [1.2 + 0.8 * SLANT, 0.4], [0.8 * SLANT, 0.4], [0, -0.4]]]
-    },
-    /* Profile of a surface */
-    d: {width: 1.6, lines: [[...Arc(0.8, -0.4, 0.8, 0, 180), [1.6, -0.4]]]},
-    /* Circularity */
-    e: {width: 1.1, lines: [Arc(0.55, 0, 0.55)]},
-    /* Parallelism */
-    f: {
-        width: 0.5 + 1.2 * SLANT,
-        lines: [[[0, -0.6], [1.2 * SLANT, 0.6]], [[0.5, -0.6], [0.5 + 1.2 * SLANT, 0.6]]]
-    },
-    /* Cylindricity: the slanted lines touch the circle */
-    g: Cylindricity(),
-    /* Circular runout */
-    h: {width: 1.2, lines: [runout.line], areas: [runout.area]},
-    /* Symmetry */
-    i: {
-        width: 1.6,
-        lines: [[[0.35, 0.4], [1.25, 0.4]], [[0, 0], [1.6, 0]], [[0.35, -0.4], [1.25, -0.4]]]
-    },
-    /* Position */
-    j: {width: 1.4, lines: [Arc(0.7, 0, 0.45), [[0, 0], [1.4, 0]], [[0.7, -0.7], [0.7, 0.7]]]},
-    /* Profile of a line */
-    k: {width: 1.6, lines: [Arc(0.8, -0.4, 0.8, 0, 180)]},
-    /* Least material condition */
-    l: Letter([[0.5, 0.45], [0.5, -0.45], [1.05, -0.45]]),
-    /* Maximum material condition */
-    m: Letter([[0.42, -0.42], [0.42, 0.42], [0.75, -0.1], [1.08, 0.42], [1.08, -0.42]]),
-    /* Diameter */
-    n: {
-        width: 1.1,
-        lines: [Arc(0.55, 0, 0.5), [[0.55 - 0.7 * SLANT, -0.7], [0.55 + 0.7 * SLANT, 0.7]]]
-    },
-    /* Projected tolerance zone */
-    p: Letter([[0.52, -0.45], [0.52, 0.45], ...Arc(0.8, 0.22, 0.23, 90, -90, 12), [0.52, -0.01]]),
-    /* Concentricity */
-    r: {width: 1.4, lines: [Arc(0.7, 0, 0.7), Arc(0.7, 0, 0.4)]},
-    /* Regardless of feature size */
-    s: Letter([...Arc(0.75, 0.22, 0.22, 20, 270, 16), ...Arc(0.75, -0.22, 0.22, 90, -160, 16)]),
-    /* Total runout */
-    t: {
-        width: 2, lines: [runout.line, secondRunout.line, [[0, -0.6], [0.8, -0.6]]],
-        areas: [runout.area, secondRunout.area]
-    },
-    /* Straightness */
-    u: {width: 1.5, lines: [[[0, 0], [1.5, 0]]]}
-}))
-
-function Cylindricity() {
-    const r = 0.4
-    const height = 1.2
-    /* Horizontal distance from the center to a line at 60 degrees which touches the circle. */
-    const d = r / Math.sin(Math.PI / 3)
-    const lean = height / 2 * SLANT
-    const cx = d + lean
-    return {
-        width: 2 * cx,
-        lines: [
-            Arc(cx, 0, r),
-            [[cx - d - lean, -height / 2], [cx - d + lean, height / 2]],
-            [[cx + d - lean, -height / 2], [cx + d + lean, height / 2]]
-        ]
-    }
-}
 
 /** @typedef {object} ToleranceItem Either a text or a symbol.
  * @property {?string} text
@@ -199,7 +84,7 @@ export function ParseTolerance(content) {
                 if (/f/i.test(code)) {
                     FinishText()
                     const name = rest.slice(2, end).split("|")[0].trim()
-                    fonts[fonts.length - 1] = SYMBOL_FONT_RE.test(name)
+                    fonts[fonts.length - 1] = IsSymbolFont(name)
                     if (!fonts.at(-1) && /gdt/i.test(name)) {
                         throw new Error(`Unknown font of tolerance symbols: ${name}`)
                     }

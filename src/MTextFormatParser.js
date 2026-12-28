@@ -5,6 +5,7 @@
  */
 
 import colorTable from "./parser/AutoCadColorIndex.js"
+import {EncodeSymbols} from "./SymbolFont.js"
 
 const State = Object.freeze({
     TEXT: 0,
@@ -20,7 +21,9 @@ const State = Object.freeze({
     /* Parsing \S stacking code user data. */
     STACK: 6,
     /* Parsing the character after "^" in a caret control code. */
-    CARET: 7
+    CARET: 7,
+    /* Scanning the argument list of a \f or \F font code, until its ";". */
+    FONT: 8
 })
 
 const EntityType = Object.freeze({
@@ -65,7 +68,9 @@ const stackDividers = new Set([
 
 export class MTextFormatParser {
 
-    constructor() {
+    /** @param {?string} fontName Font of the text style. */
+    constructor(fontName = null) {
+        this.fontName = fontName
         this.entities = []
     }
 
@@ -74,8 +79,11 @@ export class MTextFormatParser {
         let textStart = 0
         let state = State.TEXT
         let scopeStack = []
+        const fontStack = []
         let curEntities = this.entities
         let curPos = 0
+        /* Font of the current scope. */
+        let fontName = this.fontName
         const _this = this
 
         function EmitText() {
@@ -84,7 +92,7 @@ export class MTextFormatParser {
             }
             curEntities.push({
                 type: EntityType.TEXT,
-                content: text.slice(textStart, curPos)
+                content: EncodeSymbols(text.slice(textStart, curPos), fontName)
             })
             textStart = curPos
         }
@@ -139,7 +147,9 @@ export class MTextFormatParser {
             if (divider === null) {
                 /* No divider - nothing is stacked, the user data is plain text. */
                 if (numerator !== "") {
-                    curEntities.push({type: EntityType.TEXT, content: numerator})
+                    curEntities.push({
+                        type: EntityType.TEXT, content: EncodeSymbols(numerator, fontName)
+                    })
                 }
                 return pos
             }
@@ -149,7 +159,12 @@ export class MTextFormatParser {
                  */
                 denominator = denominator.slice(1)
             }
-            curEntities.push({type: EntityType.STACK, numerator, denominator, divider})
+            curEntities.push({
+                type: EntityType.STACK,
+                numerator: EncodeSymbols(numerator, fontName),
+                denominator: EncodeSymbols(denominator, fontName),
+                divider
+            })
             return pos
         }
 
@@ -161,6 +176,7 @@ export class MTextFormatParser {
             curEntities.push(scope)
             curEntities = scope.content
             scopeStack.push(scope)
+            fontStack.push(fontName)
         }
 
         function PopScope() {
@@ -169,6 +185,7 @@ export class MTextFormatParser {
                 return
             }
             scopeStack.pop()
+            fontName = fontStack.pop()
             if (scopeStack.length === 0) {
                 curEntities = _this.entities
             } else {
@@ -240,6 +257,11 @@ export class MTextFormatParser {
                         continue
                     case "S":
                         state = State.STACK
+                        continue
+                    case "f":
+                    case "F":
+                        state = State.FONT
+                        textStart = curPos + 1
                         continue
                     }
                     state = State.SKIP_FORMAT
@@ -325,6 +347,14 @@ export class MTextFormatParser {
 
             case State.SKIP_FORMAT:
                 if (c === ";") {
+                    textStart = curPos + 1
+                    state = State.TEXT
+                }
+                continue
+
+            case State.FONT:
+                if (c === ";") {
+                    fontName = text.slice(textStart, curPos).split("|")[0]
                     textStart = curPos + 1
                     state = State.TEXT
                 }
