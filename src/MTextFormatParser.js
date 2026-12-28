@@ -10,20 +10,10 @@ import {EncodeSymbols} from "./SymbolFont.js"
 const State = Object.freeze({
     TEXT: 0,
     ESCAPE: 1,
-    /* Skip currently unsupported format codes till ';' */
-    SKIP_FORMAT: 2,
-    /* Scanning the argument list of a \p paragraph properties code, until its ";". */
-    PARAGRAPH_PROPS: 3,
-    /* The character after "q" in that list, which is the alignment. */
-    PARAGRAPH_ALIGN: 4,
-    /* Parsing \Cxxx color code. */
-    COLOR: 5,
     /* Parsing \S stacking code user data. */
-    STACK: 6,
+    STACK: 2,
     /* Parsing the character after "^" in a caret control code. */
-    CARET: 7,
-    /* Scanning the argument list of a \f or \F font code, until its ";". */
-    FONT: 8
+    CARET: 3
 })
 
 const EntityType = Object.freeze({
@@ -48,13 +38,30 @@ const EntityType = Object.freeze({
     /* Many others are not yet implemented. */
 })
 
-/** Single letter format codes which are not terminated by ";". */
+/** Single letter format codes which only change the looks of the text after them. */
 const shortFormats = new Set([
-    "L", "l", "O", "o", "K", "k", "P", "X", "~"
+    "L", "l", "O", "o", "K", "k"
 ])
 
-const longFormats = new Set([
-    "f", "F", "p", "Q", "H", "W", "S", "A", "C", "T"
+/** Single letter format codes which set apart what is before and after them. In a dimension, "X"
+ * starts the text under its line. "N" starts another column.
+ */
+const breakFormats = new Set([
+    "P", "X", "N"
+])
+
+const NUMBER_ARGUMENT = /\s*[-+]?[\d.]*(e[-+]?\d+)?x?\s*;/iy
+const FONT_ARGUMENT = /[^\\{};]*;/y
+
+/** What format codes with an argument have after their letter. Anything else is no such code, and
+ * is shown as it stands: to look for the next ";" instead would take away the text before it.
+ */
+const longFormats = new Map([
+    ["f", FONT_ARGUMENT], ["F", FONT_ARGUMENT],
+    ["p", /[-+\w.,* ]*;/y],
+    ["A", NUMBER_ARGUMENT], ["C", NUMBER_ARGUMENT], ["c", NUMBER_ARGUMENT],
+    ["H", NUMBER_ARGUMENT], ["Q", NUMBER_ARGUMENT], ["T", NUMBER_ARGUMENT],
+    ["W", NUMBER_ARGUMENT]
 ])
 
 const validEscapes = new Set([
@@ -101,9 +108,8 @@ export class MTextFormatParser {
             curEntities.push({type: type})
         }
 
-        function EmitColor() {
-            const s = text.slice(textStart, curPos)
-            const colorIndex = parseInt(s)
+        function EmitColor(argument) {
+            const colorIndex = parseInt(argument)
             if (isNaN(colorIndex)) {
                 return
             }
@@ -112,6 +118,52 @@ export class MTextFormatParser {
             }
             /* We actually allow whole color table indices for better compatibility. */
             curEntities.push({type: EntityType.COLOR, color: colorTable[colorIndex]})
+        }
+
+        /** The color of a \c code, which has red in its lowest byte. */
+        function EmitTrueColor(argument) {
+            const value = parseInt(argument)
+            if (!isNaN(value)) {
+                curEntities.push({
+                    type: EntityType.COLOR,
+                    color: (value & 0xff) << 16 | (value & 0xff00) | (value >> 16 & 0xff)
+                })
+            }
+        }
+
+        /** "\p" introduces a comma separated argument list: "i", "l" and "r" indents, "q"
+         * alignment, "t" tab stops, "s" line spacing, and an "x" marker without a place. Only
+         * alignment is acted on, and the order the rest arrives in varies between producers, so it
+         * is looked for wherever it is - which is also what ezdxf does, and is why "\pxsm1,qc;" and
+         * "\pqc;" mean the same thing as "\pxqc;".
+         * See local/ezdxf/docs/source/dxfinternals/entities/mtext.rst.
+         */
+        function EmitAlignment(argument) {
+            /* "*" resets to the default, which is what an unrecognized letter yields too. */
+            for (const [, alignment] of argument.matchAll(/q(.)/g)) {
+                curEntities.push({type: EntityType.PARAGRAPH_ALIGNMENT, alignment})
+            }
+        }
+
+        /** @param {string} format Letter of a format code with an argument.
+         * @param {string} argument
+         */
+        function EmitFormat(format, argument) {
+            switch (format) {
+            case "p":
+                EmitAlignment(argument)
+                break
+            case "C":
+                EmitColor(argument)
+                break
+            case "c":
+                EmitTrueColor(argument)
+                break
+            case "f":
+            case "F":
+                fontName = argument.split("|")[0]
+                break
+            }
         }
 
         /** Consume a \S stacking code user data, which spans from the character after "S" to the
@@ -145,7 +197,12 @@ export class MTextFormatParser {
                 }
             }
             if (divider === null) {
-                /* No divider - nothing is stacked, the user data is plain text. */
+                /* No divider - nothing is stacked, the user data is plain text. Without an end it
+                 * is no code at all.
+                 */
+                if (pos >= n) {
+                    numerator = `\\S${text.slice(start)}`
+                }
                 if (numerator !== "") {
                     curEntities.push({
                         type: EntityType.TEXT, content: EncodeSymbols(numerator, fontName)
@@ -232,40 +289,32 @@ export class MTextFormatParser {
                 }
                 continue
 
-            case State.ESCAPE:
-                if (shortFormats.has(c)) {
-                    switch (c) {
-                    case "P":
-                        EmitEntity(EntityType.PARAGRAPH)
-                        break
-                    case "~":
-                        EmitEntity(EntityType.NON_BREAKING_SPACE)
-                        break
-                    }
-                    state = State.TEXT
+            case State.ESCAPE: {
+                state = State.TEXT
+                if (c === "S") {
+                    state = State.STACK
+                    continue
+                }
+                if (c === "~") {
+                    EmitEntity(EntityType.NON_BREAKING_SPACE)
+                }
+                if (breakFormats.has(c)) {
+                    EmitEntity(EntityType.PARAGRAPH)
+                }
+                if (c === "~" || breakFormats.has(c) || shortFormats.has(c)) {
                     textStart = curPos + 1
                     continue
                 }
-                if (longFormats.has(c)) {
-                    switch (c) {
-                    case "p":
-                        state = State.PARAGRAPH_PROPS
-                        continue
-                    case "C":
-                        state = State.COLOR
-                        textStart = curPos + 1
-                        continue
-                    case "S":
-                        state = State.STACK
-                        continue
-                    case "f":
-                    case "F":
-                        state = State.FONT
+                const argumentRe = longFormats.get(c)
+                if (argumentRe) {
+                    argumentRe.lastIndex = curPos + 1
+                    const match = argumentRe.exec(text)
+                    if (match) {
+                        EmitFormat(c, match[0].slice(0, -1))
+                        curPos += match[0].length
                         textStart = curPos + 1
                         continue
                     }
-                    state = State.SKIP_FORMAT
-                    continue
                 }
                 /* Include current character into a next text chunk. Backslash is also included if
                  * character is not among allowed ones (that is how Autodesk viewer behaves).
@@ -275,8 +324,8 @@ export class MTextFormatParser {
                 } else {
                     textStart = curPos - 1
                 }
-                state = State.TEXT
                 continue
+            }
 
             case State.CARET:
                 /* Caret notation: "^" and a letter stand for the control character 64 below it.
@@ -314,52 +363,6 @@ export class MTextFormatParser {
                 textStart = curPos + 1
                 continue
 
-            case State.PARAGRAPH_PROPS:
-                /* "\p" introduces a comma separated argument list: "i", "l" and "r" indents,
-                 * "q" alignment, "t" tab stops, "s" line spacing, and an "x" marker whose
-                 * placement has no rule. Only alignment is acted on, and the order the rest
-                 * arrives in varies between producers, so every other character is skipped one
-                 * at a time rather than tokenized - which is also what ezdxf does, and is why
-                 * "\pxsm1,qc;" and "\pqc;" mean the same thing as "\pxqc;".
-                 * See local/ezdxf/docs/source/dxfinternals/entities/mtext.rst.
-                 */
-                if (c === ";") {
-                    textStart = curPos + 1
-                    state = State.TEXT
-                    continue
-                }
-                if (c === "q") {
-                    state = State.PARAGRAPH_ALIGN
-                }
-                continue
-
-            case State.PARAGRAPH_ALIGN:
-                if (c === ";") {
-                    /* "q" with no alignment after it. The terminator is still the list's. */
-                    textStart = curPos + 1
-                    state = State.TEXT
-                    continue
-                }
-                /* "*" resets to the default, which is what an unrecognized letter yields too. */
-                curEntities.push({type: EntityType.PARAGRAPH_ALIGNMENT, alignment: c})
-                state = State.PARAGRAPH_PROPS
-                continue
-
-            case State.SKIP_FORMAT:
-                if (c === ";") {
-                    textStart = curPos + 1
-                    state = State.TEXT
-                }
-                continue
-
-            case State.FONT:
-                if (c === ";") {
-                    fontName = text.slice(textStart, curPos).split("|")[0]
-                    textStart = curPos + 1
-                    state = State.TEXT
-                }
-                continue
-
             case State.STACK: {
                 const end = EmitStack(curPos)
                 curPos = end
@@ -368,19 +371,16 @@ export class MTextFormatParser {
                 continue
             }
 
-            case State.COLOR:
-                if (c === ";") {
-                    EmitColor()
-                    textStart = curPos + 1
-                    state = State.TEXT
-                }
-                continue
-
             default:
                 throw new Error("Unhandled state")
             }
         }
 
+        if (state === State.ESCAPE || state === State.STACK) {
+            /* A backslash, or the code of a stack, with nothing after it. */
+            textStart = n - (state === State.STACK ? 2 : 1)
+            state = State.TEXT
+        }
         EmitText()
     }
 
@@ -395,8 +395,12 @@ export class MTextFormatParser {
         return this.entities
     }
 
-    /** @returns {string} All of the text in one line, the parts of a stack beside each other. */
+    /** @returns {string} All of the text in one line. There is a space wherever a line, a column, a
+     *  tabulator or a stack sets it apart, so that no number is made of two.
+     */
     GetLine() {
+        /* Turned into one space, or none beside another and at the ends. */
+        const GAP = "\0"
 
         function Join(items) {
             return items.map(item => {
@@ -406,12 +410,12 @@ export class MTextFormatParser {
                 case EntityType.SCOPE:
                     return Join(item.content)
                 case EntityType.STACK:
-                    return item.divider === "^" ?
-                        ` ${item.numerator} ${item.denominator}` :
-                        ` ${item.numerator}/${item.denominator}`
+                    return GAP + item.numerator + (item.divider === "^" ? GAP : "/") +
+                        item.denominator + GAP
                 case EntityType.PARAGRAPH:
-                case EntityType.NON_BREAKING_SPACE:
                 case EntityType.TAB:
+                    return GAP
+                case EntityType.NON_BREAKING_SPACE:
                     return " "
                 default:
                     return ""
@@ -419,7 +423,7 @@ export class MTextFormatParser {
             }).join("")
         }
 
-        return Join(this.GetContent())
+        return Join(this.GetContent()).replace(/^\0+|\0+$/g, "").replace(/ ?\0+ ?/g, " ")
     }
 
     /** Return only text chunks in a flattened sequence of strings. */
