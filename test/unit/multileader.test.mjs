@@ -185,12 +185,41 @@ test("a block is inserted with the numbers of the multileader", async () => {
     assert.deepStrictEqual([...new Set(primitives.map(({color}) => color))], [0x00ff00])
 })
 
-test("the matrix of the block wins over its scale and rotation", async () => {
-    const matrix = [0, -3, 0, 10, 3, 0, 0, 20, 0, 0, 3, 0, 0, 0, 0, 1].map(v => `47 ${v}`).join(" ")
-    const {primitives} = await Build(MultiLeader({
-        context: Block(`16 1 26 1 36 1 46 0 ${matrix}`)
-    }), {blocks: BALLOON})
-    assert.deepStrictEqual(Lines(primitives), [[[10, 20], [10, 23]]])
+/** @returns {string} Matrix of a block with these images of its axes. */
+const Matrix = ([xx, xy], [yx, yy]) =>
+    [xx, yx, 0, 10, xy, yy, 0, 20, 0, 0, 1, 0, 0, 0, 0, 1].map(v => `47 ${v}`).join(" ")
+
+/* Lines along both axes, so that a mirror shows. */
+const CORNER = "0 BLOCK 5 A3 330 B3 8 0 2 CORNER 70 0 10 0 20 0 3 CORNER " +
+    "0 LINE 8 0 62 0 10 0 20 0 11 1 21 0 0 LINE 8 0 62 0 10 0 20 0 11 0 21 2 0 ENDBLK"
+const TURNED = 1.5707963267948966
+
+for (const [name, groups, expected] of [
+    ["scale and rotation win over an identity matrix, which some programs write",
+     `16 3 26 3 36 3 46 ${TURNED} ${Matrix([1, 0], [0, 1])}`, [[10, 23], [4, 20]]],
+    ["a matrix which says the same changes nothing",
+     `16 3 26 3 36 3 46 ${TURNED} ${Matrix([0, 3], [-3, 0])}`, [[10, 23], [4, 20]]],
+    ["the matrix alone tells that the block is mirrored",
+     `16 3 26 3 36 3 46 ${TURNED} ${Matrix([0, 3], [3, 0])}`, [[10, 23], [16, 20]]],
+    ["a scale which mirrors is not mirrored again",
+     `16 3 26 -3 36 3 46 ${TURNED} ${Matrix([0, 3], [3, 0])}`, [[10, 23], [16, 20]]],
+    ["the matrix is used where scale and rotation are missing",
+     Matrix([0, 3], [3, 0]), [[10, 23], [16, 20]]],
+    ["the scale alone is enough", "16 3 26 3 36 3", [[13, 20], [10, 26]]]
+]) {
+    test(`a balloon: ${name}`, async () => {
+        const {primitives} = await Build(MultiLeader({context: Block(groups)}), {blocks: CORNER})
+        const ends = Lines(primitives).flat().filter(([x, y]) => x !== 10 || y !== 20)
+        assert.deepStrictEqual(ends, expected)
+    })
+}
+
+test("a balloon seen from behind is not mirrored twice", async () => {
+    const context = Block(`16 1 26 1 36 1 46 0 ${Matrix([-1, 0], [0, 1])}`)
+        .replace("14 0 24 0 34 1", "14 0 24 0 34 -1")
+    const {primitives} = await Build(MultiLeader({context}), {blocks: CORNER})
+    assert.deepStrictEqual(Lines(primitives).flat().filter(([x, y]) => x !== 10 || y !== 20),
+                           [[9, 20], [10, 22]])
 })
 
 test("what belongs to a block may be in one", async () => {

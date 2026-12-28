@@ -177,6 +177,28 @@ function IsCountable(from, to) {
     return Number.isSafeInteger(from) && Number.isSafeInteger(to)
 }
 
+/** Scale and rotation of the block of a multileader. CAD programs go by these two values. The
+ * matrix beside them is the identity in files of other programs, whatever the two are, so it only
+ * tells what they can not: that the block is mirrored.
+ *
+ * @param {object} block `block` of a MULTILEADER entity.
+ * @returns {{xScale: number, yScale: number, rotation: number}} Rotation is in degrees.
+ */
+function GetBlockPlacement({scale, rotation, extrusionDirection, matrix}) {
+    const [xx, yx, , , xy, yy] = matrix.length === 16 ? matrix : [1, 0, 0, 0, 0, 1]
+    const isGiven = scale !== undefined || rotation !== undefined
+    const placement = {
+        xScale: isGiven ? scale?.x ?? 1 : Math.hypot(xx, xy),
+        yScale: isGiven ? scale?.y ?? 1 : Math.hypot(yx, yy),
+        rotation: (isGiven ? rotation ?? 0 : Math.atan2(xy, xx)) * 180 / Math.PI
+    }
+    const isMirrored = placement.xScale * placement.yScale < 0 || extrusionDirection?.z < 0
+    if (xx * yy - yx * xy < 0 && !isMirrored) {
+        placement.yScale = -placement.yScale
+    }
+    return placement
+}
+
 const DIMENSION_TYPES = new Set(["DIMENSION", "ARC_DIMENSION", "LARGE_RADIAL_DIMENSION"])
 
 function IsDimension(entity) {
@@ -2214,20 +2236,16 @@ export class DxfScene {
         const {block} = entity
         const name = this.blockNames.get(block?.handle)
         if (name !== undefined && block.position) {
-            const [m0, m1, , , m4, m5] = block.matrix
-            /* The matrix has the scale of the leader in it for certain. */
-            const hasMatrix = block.matrix.length === 16
-            const mirror = hasMatrix && m0 * m5 - m1 * m4 < 0 ? -1 : 1
+            const basis = OcsBasis(block.extrusionDirection)
             inserts.push({
                 type: "INSERT",
                 name,
                 layer: entity.layer,
                 color: this._ResolveRawColor(block.color, entity, blockCtx),
-                position: block.position,
-                rotation: (hasMatrix ? Math.atan2(m4, m0) : block.rotation ?? 0) * 180 / Math.PI,
-                xScale: hasMatrix ? Math.hypot(m0, m4) : block.scale?.x,
-                yScale: hasMatrix ? Math.hypot(m1, m5) * mirror : block.scale?.y,
-                extrusionDirection: hasMatrix ? undefined : block.extrusionDirection
+                /* Unlike the one of an INSERT, it is in WCS. */
+                position: basis ? WcsToOcs(basis, block.position) : block.position,
+                extrusionDirection: block.extrusionDirection,
+                ...GetBlockPlacement(block)
             })
         }
         return inserts
