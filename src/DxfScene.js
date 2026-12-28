@@ -2144,6 +2144,12 @@ export class DxfScene {
             this._ProcessInsert(insert, blockCtx)
         }
         if (entity.block) {
+            if (!this.blocks.has(this.blockNames.get(entity.block.handle))) {
+                /* What there is of it is drawn all the same. */
+                this.numEntitiesSkipped++
+                console.warn(`Unresolved block ${entity.block.handle} of multileader ` +
+                             `${entity.handle}`)
+            }
             yield* this._GenerateMultiLeaderAttributes(entity, blockCtx)
         }
         if (entity.text?.content && entity.text.position && this.textRenderer.canRender) {

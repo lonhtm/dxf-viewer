@@ -266,6 +266,15 @@ test("the value in a balloon goes with a block inserted on a layer switched off"
     assert.strictEqual(scene.bounds, null)
 })
 
+test("one whose block is not in the drawing keeps its leader, but is counted", async () => {
+    const {scene, primitives, warnings} = await Build(MultiLeader({
+        context: `${Block("16 1 26 1 36 1 46 0")} ${Leader()}`
+    }))
+    assert.strictEqual(scene.numEntitiesSkipped, 1)
+    assert.strictEqual(Lines(primitives).length, 1)
+    assert.ok(warnings.some(w => w.includes("AA") && w.includes("B3")), warnings.join())
+})
+
 test("one without its geometry is counted as skipped", async () => {
     const {scene} = await Build("0 MULTILEADER 8 0 340 AB 170 1")
     assert.strictEqual(scene.numEntitiesSkipped, 1)
