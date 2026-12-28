@@ -61,12 +61,9 @@ time. Most significant reason for missing implementation is lack of correspondin
    spacing (`s`) and the tab stops (`t`) are parsed over but ignored. A tabulator therefore
    advances to the next default stop, at a multiple of four times the character height, rather
    than to a stop the paragraph names.
- * Line patterns - all lines are rendered in continuous style for now. I am going to use 1-D texture
-   generated on preparation stage, texture coordinates (which should account pattern continuity flag
-   in DXF vertices attributes), and a dedicated shader to implement this feature.
  * Line patterns with shapes (e.g. with circles).
- * Wide lines. Currently, all lines are rendered as thin lines. Physical width is not implemented.
- * Variable width lines (i.e. with start and end width specified).
+ * Line weights. All lines are rendered as thin lines, except for polylines, which have the width
+   given to them.
  * Smoothed polyline (curve-fit/spline-fit addition vertices).
  * Some features in hatching implementation: outer hatching style, solid/gradient infill, MPolygon
    support, double lines, boundaries defined by external entities.
@@ -74,7 +71,10 @@ time. Most significant reason for missing implementation is lack of correspondin
    Dimensions types other than linear ones. Of the arrowhead blocks a dimension style may name
    (`DIMBLK`, `DIMBLK1`, `DIMBLK2`), only ticks, oblique strokes and "none" are drawn; any other
    one falls back to the default closed filled arrow, since the named block is not instantiated.
- * Leaders
+ * Leaders are drawn from their own data and dimension style. Not drawn are the style of a multileader
+   which was changed after it, the fill of a multiline and the finer faces of a smooth MESH.
+ * RAY and XLINE inside of blocks.
+ * IMAGE, OLE objects, proxies, 3DSOLID, REGION, BODY and SURFACE.
  * Non-UTF-8 file encoding support. Currently, such files are displayed incorrectly. `$DWGCODEPAGE`
    parameter is ignored. MIF encoded characters (`\M+nXXXX`) are decoded, except for the Johab code
    page which the browser cannot decode.

@@ -13,6 +13,7 @@ import {fileURLToPath} from "node:url"
 import opentype from "opentype.js"
 
 import {TextRenderer} from "../../src/TextRenderer.js"
+import {DefaultTextOptions} from "../../src/TextRendererOptions.js"
 
 const FONT_PATH = path.join(path.dirname(fileURLToPath(import.meta.url)),
                             "..", "fixtures", "fonts", "test-font.ttf")
@@ -68,6 +69,37 @@ test("fetching fonts reports whether every character resolved", async () => {
     assert.strictEqual(await renderer.FetchFonts("ABI"), true)
     assert.strictEqual(await renderer.FetchFonts("Z"), false,
                        "a character no loaded font covers")
+})
+
+/** @returns {{}} The test font, in which the glyph of `like` is the one of `char` as well. */
+function LoadFontWith(char, like) {
+    const font = LoadFont()
+    Object.values(font.glyphs.glyphs).find(glyph => glyph.unicode === like.codePointAt(0))
+        .unicodes.push(char.codePointAt(0))
+    return font
+}
+
+test("a diameter sign no font has is drawn as the one of %%c", async () => {
+    let fetched = 0
+    const Second = async () => {
+        fetched++
+        return LoadFont()
+    }
+    const renderer = new TextRenderer([async () => LoadFontWith("\u2205", "I"), Second],
+                                      {...DefaultTextOptions, fallbackChar: "A"})
+    assert.strictEqual(await renderer.FetchFonts("\u2300"), true)
+    assert.strictEqual(fetched, 0, "no other font is needed")
+    assert.strictEqual(renderer.GetLineWidth("\u2300", 1), renderer.GetLineWidth("I", 1))
+    assert.notStrictEqual(renderer.GetLineWidth("\u2300", 1), renderer.GetLineWidth("A", 1))
+})
+
+test("a diameter sign is taken from a font which has it, and missed without either", async () => {
+    const font = LoadFontWith("\u2300", "A")
+    const renderer = new TextRenderer([async () => font])
+    await renderer.FetchFonts("\u2300")
+    assert.strictEqual(renderer.GetLineWidth("\u2300", 1), renderer.GetLineWidth("A", 1))
+    assert.strictEqual(await new TextRenderer([async () => LoadFont()]).FetchFonts("\u2300"),
+                       false)
 })
 
 test("glyph advances are the font's, scaled", async () => {

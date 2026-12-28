@@ -117,6 +117,11 @@ export function ParseSpecialChars(text) {
     })
 }
 
+/** Characters which are drawn as another one when no font has them, with that other one. The
+ * diameter sign has a code of its own, which few fonts know: the one `%%c` stands for looks alike.
+ */
+const SUBSTITUTE_CHARS = new Map([["\u2300", "\u2205"]])
+
 /**
  * Helper class for rendering text.
  * Currently it is just basic very simplified implementation for MVP. Further work should include:
@@ -170,9 +175,11 @@ export class TextRenderer {
                 /* Control character. */
                 continue
             }
+            const HasChar = font => font.HasChar(char) ||
+                (SUBSTITUTE_CHARS.has(char) && font.HasChar(SUBSTITUTE_CHARS.get(char)))
             let found = false
             for (const font of this.fonts) {
-                if (font.HasChar(char)) {
+                if (HasChar(font)) {
                     found = true
                     break
                 }
@@ -187,7 +194,7 @@ export class TextRenderer {
                 const fetcher = this.fontFetchers.shift()
                 const font = await this._FetchFont(fetcher)
                 this.fonts.push(font)
-                if (font.HasChar(char)) {
+                if (HasChar(font)) {
                     found = true
                     break
                 }
@@ -297,6 +304,9 @@ export class TextRenderer {
             if (path) {
                 return new CharShape(font, path, this.options)
             }
+        }
+        if (SUBSTITUTE_CHARS.has(char)) {
+            return this._CreateCharShape(SUBSTITUTE_CHARS.get(char))
         }
         return this.stubShape
     }
