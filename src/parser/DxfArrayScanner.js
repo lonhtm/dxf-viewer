@@ -81,6 +81,52 @@ DxfArrayScanner.prototype.rewind = function(numberOfGroups) {
     this._pointer = this._pointer - numberOfGroups * 2
 }
 
+/** @returns {number} Where the next group is, to be given to SkipEntity(). */
+DxfArrayScanner.prototype.GetPosition = function() {
+    return this._pointer
+}
+
+/** Name of an entity, or of what ends a section or a block: anything but a number. */
+const NAME_RE = /^\s*\S*[A-Z]{2}\S*\s*$/i
+
+/** @param {{code: Number, value: *}} group
+ * @returns {boolean} False for a group 0 which is none: a value read as a code, because a line is
+ *  missing before it.
+ */
+export function IsEntityStart(group) {
+    return group.code === 0 && NAME_RE.test(group.value)
+}
+
+/** Go to the group 0 which ends an entity, from any place in it. Used when the entity can not be
+ * read, so it is not relied on that its lines are pairs. A name after a line of 0 is always one: a
+ * value of 0 has the number of a group code after it.
+ *
+ * @param {number} position Where to start.
+ * @returns {{next: ?{code: Number, value: string}, groups: Map<number, string>}} The group, which
+ *  is the last one read then, or null when the input ends before. And the line of the first value
+ *  of each code passed, as far as the lines are pairs.
+ */
+DxfArrayScanner.prototype.SkipEntity = function(position) {
+    const data = this._data
+    let end = position
+    while (end < data.length - 1 && !(data[end].trim() === "0" && NAME_RE.test(data[end + 1]))) {
+        end++
+    }
+    const groups = new Map()
+    for (let i = position; i < end - 1; i += 2) {
+        const code = parseInt(data[i])
+        if (isNaN(code)) {
+            break
+        }
+        if (!groups.has(code)) {
+            groups.set(code, data[i + 1])
+        }
+    }
+    this._pointer = end
+    this._eof = false
+    return {next: this.hasNext() ? this.next() : null, groups}
+}
+
 /**
  * Returns true if there is another code/value pair (2 elements in the array).
  * @returns {boolean}

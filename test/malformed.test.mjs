@@ -123,6 +123,19 @@ const CASES = [
         10 -10 20 -5 10 -3 20 8 10 3 20 -8 10 10 20 5
         72 1 10 10 20 5 11 -10 21 -5
         97 0 75 0 76 1 98 0`}, "Bad knot vector length"],
+    /* The parser itself throws, on half of a point, or on a group before the one it belongs to. */
+    ["LINE with half of a point", {entities: "0 LINE 8 0 10 0 11 5 21 5"}, "Expected code"],
+    ["LEADER with half of a point in a block", {block: "0 LEADER 8 0 71 1 10 0 20 0 10 5"},
+     "Expected code"],
+    ["INSERT with half of a point, first in the drawing", {first: "0 INSERT 8 0 2 B 10 5"},
+     "Expected code"],
+    ["POLYLINE with a second face index alone", {entities: `
+        0 POLYLINE 8 0 66 1 70 64 0 VERTEX 8 0 10 0 20 0 0 VERTEX 8 0 72 1 0 SEQEND 8 0`}],
+    ["MLINE with an offset before its first vertex", {entities: "0 MLINE 8 0 41 1 11 0 21 0"}],
+    ["MULTILEADER with the end of a break alone", {entities: `
+        0 MULTILEADER 8 0 300 CONTEXT_DATA{ 302 LEADER{ 13 1 23 1 303 } 301 }`}],
+    ["SPLINE with a group code which is no number", {entities: "0 SPLINE 8 0 70 8 x 5 74 3"},
+     "Cannot parse group code"],
     /* A length of -1 once kept the list of faces from ever ending. */
     ...["-1", "0", "4", "nan"].map(count => [`MESH with a face of ${count} vertices`, {entities: `
         0 MESH 8 0 100 AcDbSubDMesh 92 3 10 0 20 0 10 1 20 0 10 1 20 1
@@ -145,6 +158,42 @@ for (const [name, bad, reason = ""] of CASES) {
                   result.warnings)
     })
 }
+
+test("an entity which can not be read and would not be seen is not reported", async () => {
+    for (const hiding of ["60 1 10 0", "8 NONE 60 1 10 5"]) {
+        const result = await Build(Dxf({entities: `0 LEADER ${hiding}`}))
+        assert.strictEqual(result.skipped, 0)
+        assert.strictEqual(result.dump, good.dump)
+    }
+})
+
+test("an entity is read whatever the name of the next one is", async () => {
+    const point = "0 POINT 8 0 10 5 20 5"
+    const whole = await Build(Dxf({entities: point}))
+    for (const name of ["AcmPartRef", "ACAD_PROXY_ENTITY", "3DSOLID", "MY-THING"]) {
+        const result = await Build(Dxf({entities: `${point} 0 ${name} 8 0 10 5`}))
+        assert.strictEqual(result.dump, whole.dump, name)
+        assert.strictEqual(result.skipped, 0, name)
+    }
+})
+
+test("a line which is missing in an entity costs that entity", async () => {
+    const lines = Dxf({entities: "0 MLINE 8 0 40 1 10 5 20 7 11 0 21 0 0 POINT 8 0 10 5 20 5"})
+        .split("\n")
+    const start = lines.indexOf("MLINE") + 1
+    const end = lines.indexOf("POINT") - 1
+    const whole = await Build(Dxf({entities: "0 POINT 8 0 10 5 20 5"}))
+    for (let i = start; i < end; i++) {
+        const result = await Build(lines.toSpliced(i, 1).join("\n"))
+        assert.strictEqual(result.dump, whole.dump, `line ${i - start}`)
+    }
+})
+
+test("a drawing which is cut off fails", () => {
+    const text = Dxf({entities: "0 LEADER 8 0 10 5 20 5"})
+    assert.throws(() => new DxfParser().parseSync(text.slice(0, text.lastIndexOf("20\n5"))),
+                  /Unexpected end of input|Expected code/)
+})
 
 test("a malformed entity that would not be drawn anyway is not reported", async () => {
     /* $PDMODE 1 displays nothing, so a POINT with no position has nothing to get wrong. */

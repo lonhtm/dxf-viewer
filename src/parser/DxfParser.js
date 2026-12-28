@@ -1,4 +1,4 @@
-import DxfArrayScanner from "./DxfArrayScanner.js"
+import DxfArrayScanner, {IsEntityStart} from "./DxfArrayScanner.js"
 import AUTO_CAD_COLOR_INDEX from "./AutoCadColorIndex.js"
 
 import Face from "./entities/3dface.js"
@@ -914,12 +914,14 @@ DxfParser.prototype._parse = function(dxfString) {
                 var handler = self._entityHandlers[curr.value]
                 if (handler != null) {
                     log.debug(curr.value + " {")
-                    entity = handler.parseEntity(scanner, curr)
-                    curr = scanner.lastReadGroup
+                    entity = parseEntity(handler)
                     log.debug("}")
                 } else {
                     log.warn("Unhandled entity " + curr.value)
-                    curr = scanner.next()
+                    curr = scanner.SkipEntity(scanner.GetPosition()).next
+                    if (!curr) {
+                        throw new Error("Unexpected end of input in an entity")
+                    }
                     continue
                 }
                 ensureHandle(entity)
@@ -933,6 +935,36 @@ DxfParser.prototype._parse = function(dxfString) {
             curr = scanner.next() // swallow up ENDSEC, but not ENDBLK
         }
         return entities
+    }
+
+    /** Read one entity, which leaves the group 0 after it as the current one. Whatever is wrong in
+     * it costs the entity, never the drawing: it is stood in for by one which fails as a malformed
+     * entity does when it is drawn, so that it is reported and counted if it was to be seen.
+     */
+    var parseEntity = function(handler) {
+        const type = curr.value
+        const position = scanner.GetPosition()
+        try {
+            const entity = handler.parseEntity(scanner, curr)
+            if (!IsEntityStart(scanner.lastReadGroup)) {
+                throw new Error("No name after a group code of 0")
+            }
+            curr = scanner.lastReadGroup
+            return entity
+        } catch (error) {
+            const {next, groups} = scanner.SkipEntity(position)
+            if (!next) {
+                /* The file is cut off. */
+                throw error
+            }
+            curr = next
+            /* What decides whether it was to be seen. */
+            return {
+                type: "UNREADABLE", unreadableType: type, error,
+                handle: groups.get(5), layer: groups.get(8), hidden: !!parseInt(groups.get(60)),
+                inPaperSpace: !!parseInt(groups.get(67))
+            }
+        }
     }
 
     /**

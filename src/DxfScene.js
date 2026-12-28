@@ -54,6 +54,9 @@ const MAX_HATCH_LINES = 20000
  * out-of-memory issues on bad files.
  */
 const MAX_HATCH_SEGMENTS = 20000
+/** In radians, some 1600 turns. */
+const MAX_ANGLE = 10000
+
 /** Limit the number of cells in a MINSERT grid, to mitigate out-of-memory issues on bad files. A
  * group 70 or 71 count can reach 32767, so a grid can otherwise ask for a billion instances.
  */
@@ -147,6 +150,29 @@ function SplitFaces(list) {
         i += count + 1
     }
     return faces
+}
+
+/** @param {number} angle
+ * @param {number} start
+ * @returns {number} The angle, with as many turns added as it takes to come after the start.
+ * @throws {Error} When it is no angle of a drawing. The turns to one of 1e300 would never end, nor
+ *  would an arc to it.
+ */
+function GetAngleAfter(angle, start) {
+    if (Math.abs(angle) > MAX_ANGLE || Math.abs(start) > MAX_ANGLE) {
+        throw new Error(`Bad arc angles: ${start}, ${angle}`)
+    }
+    while (angle <= start) {
+        angle += Math.PI * 2
+    }
+    return angle
+}
+
+/** @returns {boolean} False when a loop from one to the other would never end, since a number so
+ *  big is the same after adding one to it.
+ */
+function IsCountable(from, to) {
+    return Number.isSafeInteger(from) && Number.isSafeInteger(to)
 }
 
 const DIMENSION_TYPES = new Set(["DIMENSION", "ARC_DIMENSION", "LARGE_RADIAL_DIMENSION"])
@@ -703,7 +729,8 @@ export class DxfScene {
             this.numEntitiesSkipped++
             const handle = entity.handle !== undefined ? ` ${entity.handle}` : ""
             const block = blockCtx ? ` in block ${blockCtx.name}` : ""
-            console.warn(`Skipped malformed ${entity.type} entity${handle}${block}:`, error)
+            const type = entity.unreadableType ?? entity.type
+            console.warn(`Skipped malformed ${type} entity${handle}${block}:`, error)
             return
         }
         for (const renderEntity of renderEntities) {
@@ -720,6 +747,8 @@ export class DxfScene {
     _DecomposeDxfEntity(entity, blockCtx) {
         let renderEntities
         switch (entity.type) {
+        case "UNREADABLE":
+            throw entity.error
         case "LINE":
             renderEntities = this._DecomposeLine(entity, blockCtx)
             break
@@ -1071,9 +1100,7 @@ export class DxfScene {
             endAngle = -tmp
         }
 
-        while (endAngle <= startAngle) {
-            endAngle += Math.PI * 2
-        }
+        endAngle = GetAngleAfter(endAngle, startAngle)
 
         const arcAngle = endAngle - startAngle
 
@@ -1164,9 +1191,7 @@ export class DxfScene {
 
         const startAngle = entity.startAngle ?? 0
         let endAngle = entity.endAngle ?? startAngle + 2 * Math.PI
-        while (endAngle <= startAngle) {
-            endAngle += Math.PI * 2
-        }
+        endAngle = GetAngleAfter(endAngle, startAngle)
         const isClosed = (entity.endAngle ?? null) === null ||
             Math.abs(endAngle - startAngle - 2 * Math.PI) < 1e-6
 
@@ -2552,7 +2577,7 @@ export class DxfScene {
             maxLineIdx = Math.floor(bbox.max.y / offsetY)
         }
 
-        if (maxLineIdx - minLineIdx > MAX_HATCH_LINES) {
+        if (!IsCountable(minLineIdx, maxLineIdx) || maxLineIdx - minLineIdx > MAX_HATCH_LINES) {
             console.warn("Too many lines produced by hatching pattern")
             return
         }
@@ -2651,7 +2676,7 @@ export class DxfScene {
         /* Determine range for segment indices. One segment is one full sequence of dashes. */
         const minSegIdx = Math.floor((xStart - xBase) / dashPatLength)
         const maxSegIdx = Math.floor((xEnd - xBase) / dashPatLength)
-        if (maxSegIdx - minSegIdx >= MAX_HATCH_SEGMENTS) {
+        if (!IsCountable(minSegIdx, maxSegIdx) || maxSegIdx - minSegIdx >= MAX_HATCH_SEGMENTS) {
             console.warn("Too many segments produced by hatching pattern line")
             return
         }
