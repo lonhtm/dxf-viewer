@@ -189,6 +189,14 @@ test("a line which is missing in an entity costs that entity", async () => {
     }
 })
 
+test("an entity which seems to end where a line is missing is reported", async () => {
+    /* Without the group code 71 a value of 0 comes to stand for one. */
+    const lines = Dxf({entities: "0 LEADER 8 0 71 1 10 5 20 0 10 9 20 0 10 9 20 9"}).split("\n")
+    const result = await Build(lines.toSpliced(lines.indexOf("71"), 1).join("\n"))
+    assert.strictEqual(result.skipped, 1)
+    assert.strictEqual(result.dump, good.dump)
+})
+
 test("a drawing which is cut off fails", () => {
     const text = Dxf({entities: "0 LEADER 8 0 10 5 20 5"})
     assert.throws(() => new DxfParser().parseSync(text.slice(0, text.lastIndexOf("20\n5"))),

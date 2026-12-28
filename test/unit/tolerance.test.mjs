@@ -46,6 +46,12 @@ test("a letter outside of the font of the symbols is a letter", () => {
     assert.deepStrictEqual(ParseTolerance("{\\Fgdt;j}max"), [[[{symbol: "j"}, {text: "max"}]]])
 })
 
+test("the style may name the font of the symbols", () => {
+    assert.deepStrictEqual(ParseTolerance("j%%vn%%p0.1%%vA", "gdt.shx"),
+                           [[[{symbol: "j"}], [{symbol: "n"}, {text: "\xb10.1"}], [{text: "A"}]]])
+    assert.throws(() => ParseTolerance("q%%v0.1", "gdt.shx"), /Unknown tolerance symbol/)
+})
+
 test("special characters are decoded", () => {
     assert.deepStrictEqual(ParseTolerance("%%p0.1%%v\\U+00D8\\{1\\}\\~2"),
                            [[[{text: "\xb10.1"}], [{text: "\xd8{1} 2"}]]])
