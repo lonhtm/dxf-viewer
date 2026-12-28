@@ -128,6 +128,17 @@ function CheckFinitePoint(v, what) {
     }
 }
 
+const DIMENSION_TYPES = new Set(["DIMENSION", "ARC_DIMENSION", "LARGE_RADIAL_DIMENSION"])
+
+function IsDimension(entity) {
+    return DIMENSION_TYPES.has(entity.type)
+}
+
+/** @returns {boolean} True for a dimension which can be laid out without its block. */
+function IsLinearDimension(entity) {
+    return entity.type === "DIMENSION" && ((entity.dimensionType || 0) & 0xf) <= 1
+}
+
 /** @returns {boolean} True for both names the entity has had. */
 function IsMultiLeader(entity) {
     return entity.type === "MULTILEADER" || entity.type === "MLEADER"
@@ -371,7 +382,7 @@ export class DxfScene {
                 const block = this._GetInsertedBlock(entity)
                 block?.RegisterInsert(entity)
 
-            } else if (entity.type == "DIMENSION") {
+            } else if (IsDimension(entity)) {
                 if ((entity.block ?? null) !== null) {
                     const insert = {name: entity.block, layer: entity.layer}
                     const block = this._GetInsertedBlock(insert)
@@ -495,7 +506,7 @@ export class DxfScene {
     _IsHiddenByLayer(entity, blockCtx) {
         const layerName = this._GetEntityLayer(entity, blockCtx)
         const isInsert = entity.type === "INSERT" ||
-            (entity.type === "DIMENSION" && this.blocks.has(entity.block))
+            (IsDimension(entity) && this.blocks.has(entity.block))
         if (blockCtx && IsInheritedLayer(layerName)) {
             return !isInsert && blockCtx.isLayerZeroHidden
         }
@@ -561,7 +572,7 @@ export class DxfScene {
 
         function IsTextEntity(entity) {
             return entity.type === "TEXT" || entity.type === "MTEXT" ||
-                   entity.type === "DIMENSION" || entity.type === "ATTDEF" ||
+                   IsDimension(entity) || entity.type === "ATTDEF" ||
                    entity.type === "ATTRIB" || entity.type === "TOLERANCE" ||
                    IsMultiLeader(entity)
         }
@@ -719,7 +730,9 @@ export class DxfScene {
         case "TRACE":
             renderEntities = this._DecomposeSolid(entity, blockCtx)
             break
+        case "ARC_DIMENSION":
         case "DIMENSION":
+        case "LARGE_RADIAL_DIMENSION":
             renderEntities = this._DecomposeDimension(entity, blockCtx)
             break
         case "ATTRIB":
@@ -1500,7 +1513,7 @@ export class DxfScene {
     _CreateLinearDimension(entity, blockCtx = null, reportInvalid = true) {
         const type = (entity.dimensionType || 0) & 0xf
         /* For now support linear dimensions only. */
-        if ((type != 0 && type != 1) || !entity.linearOrAngularPoint1 ||
+        if (!IsLinearDimension(entity) || !entity.linearOrAngularPoint1 ||
             !entity.linearOrAngularPoint2 || !entity.anchorPoint) {
 
             return null
@@ -1613,6 +1626,9 @@ export class DxfScene {
          * https://ezdxf.readthedocs.io/en/stable/tables/dimstyle_table_entry.html
          */
 
+        if (!IsLinearDimension(entity)) {
+            throw new Error("Dimension without the block which shows it")
+        }
         const dim = this._CreateLinearDimension(entity, blockCtx)
         if (!dim) {
             return
@@ -3646,7 +3662,9 @@ export class DxfScene {
         case "ATTRIB":
             elevation = entity.startPoint?.z
             break
+        case "ARC_DIMENSION":
         case "DIMENSION":
+        case "LARGE_RADIAL_DIMENSION":
             elevation = this._GetDimensionElevation(entity, basis)
             break
         default:

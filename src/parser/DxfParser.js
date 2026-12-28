@@ -46,6 +46,9 @@ function registerDefaultEntityHandlers(dxfParser) {
     dxfParser.registerEntityHandler(AcadTable)
     dxfParser.registerEntityHandler(Circle)
     dxfParser.registerEntityHandler(Dimension)
+    // Dimensions of an arc length and of a radius with a jog
+    dxfParser._entityHandlers.ARC_DIMENSION = dxfParser._entityHandlers.DIMENSION
+    dxfParser._entityHandlers.LARGE_RADIAL_DIMENSION = dxfParser._entityHandlers.DIMENSION
     dxfParser.registerEntityHandler(Ellipse)
     dxfParser.registerEntityHandler(Insert)
     dxfParser.registerEntityHandler(Leader)
