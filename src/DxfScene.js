@@ -655,6 +655,7 @@ export class DxfScene {
             renderEntities = this._Decompose3DFace(entity, blockCtx)
             break
         case "SOLID":
+        case "TRACE":
             renderEntities = this._DecomposeSolid(entity, blockCtx)
             break
         case "DIMENSION":
@@ -3376,6 +3377,7 @@ export class DxfScene {
             elevation = entity.elevation
             break
         case "SOLID":
+        case "TRACE":
             elevation = entity.points?.[0]?.z
             break
         case "TEXT":

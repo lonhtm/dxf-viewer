@@ -52,6 +52,8 @@ function registerDefaultEntityHandlers(dxfParser) {
     dxfParser.registerEntityHandler(Point)
     dxfParser.registerEntityHandler(Polyline)
     dxfParser.registerEntityHandler(Solid)
+    // The same entity by another name, from the time of plotters
+    dxfParser._entityHandlers.TRACE = dxfParser._entityHandlers.SOLID
     dxfParser.registerEntityHandler(Spline)
     dxfParser.registerEntityHandler(Text)
     dxfParser.registerEntityHandler(Tolerance)
