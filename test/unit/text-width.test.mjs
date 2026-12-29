@@ -239,3 +239,24 @@ test("the text of a multileader has the factor of its style", async () => {
         {textStyles: STYLES(0.5)})
     AssertBoxes(await Draw("340 F1"), Scaled(await Draw(""), 0.5), "centered")
 })
+
+test("a text is fitted between its two points whichever way it runs", async () => {
+    const Ends = async (align, angle) => {
+        const [dx, dy] = [Math.cos(angle * Math.PI / 180), Math.sin(angle * Math.PI / 180)]
+        const {primitives} = await Build(`0 TEXT 8 0 10 ${X} 20 ${Y} 11 ${X + 40 * dx} ` +
+            `21 ${Y + 40 * dy} 40 ${HEIGHT} 72 ${align} 41 0.5 1 HIH`)
+        const points = Triangles(primitives).flat().map(([x, y]) => [x - X, y - Y])
+        const along = points.map(([x, y]) => x * dx + y * dy)
+        const across = points.map(([x, y]) => y * dx - x * dy)
+        return [along, across].flatMap(v => [Math.min(...v), Math.max(...v)])
+    }
+    for (const align of [3, 5]) {
+        const level = await Ends(align, 0)
+        assert.ok(Math.abs(level[1] - level[0] - 40) < 0.003, `alignment ${align}: ${level}`)
+        for (const angle of [30, 90, 180, 200, 270]) {
+            const ends = await Ends(align, angle)
+            assert.ok(ends.every((end, i) => Math.abs(end - level[i]) < 0.003),
+                      `alignment ${align} at ${angle}: ${ends}, expected ${level}`)
+        }
+    }
+})

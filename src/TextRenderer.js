@@ -1367,7 +1367,7 @@ class TextBlock {
             new Vector2(startPos.x, startPos.y) : new Vector2(endPos.x, endPos.y)
 
         const GetFitScale = () => {
-            const width = endPos.x - startPos.x
+            const width = Math.hypot(endPos.x - startPos.x, endPos.y - startPos.y)
             if (width < Number.MIN_VALUE * 2) {
                 return widthFactor
             }
