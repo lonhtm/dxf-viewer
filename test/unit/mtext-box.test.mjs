@@ -162,6 +162,14 @@ test("a stack in the last line stands on the point, not below it", async () => {
     AssertNear(await BaseLines(MText(TOLERANCE, "71 2")), [94, 97.84, 91.96], "top")
 })
 
+test("a superscript in the last line does not lift the text", async () => {
+    for (const lower of ["", " "]) {
+        AssertNear(await BaseLinesOf(`H{\\H0.7x;\\S2^${lower};}`, "71 8"), [100, 103.84],
+                   `"${lower}"`)
+    }
+    AssertNear(await BaseLinesOf("H{\\H0.7x;\\S^2;}", "71 8"), [102.04, 100], "a subscript")
+})
+
 test("the style of the line spacing makes no difference to lines of one height", async () => {
     AssertNear(await BaseLines(MText("H\\PH", "71 5 73 2 44 1.5")), [104.5, 89.5], "exact")
     AssertNear(await BaseLines(MText("H\\PH", "71 5 73 1 44 1.5")), [104.5, 89.5], "at least")

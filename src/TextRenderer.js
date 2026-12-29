@@ -1229,10 +1229,13 @@ TextBox.Paragraph.Line = class {
         return hasContent
     }
 
-    /** @returns {number} How far the stacks of the line reach below its baseline. */
+    /** @returns {number} How far the stacks of the line reach below its baseline. A
+     *  superscript, a stack without a lower piece, does not.
+     */
     GetHang() {
         let hang = 0
-        this.ForEachChunk(chunk => hang = Math.max(hang, chunk.stack?.GetHang() ?? 0))
+        this.ForEachChunk(
+            chunk => hang = Math.max(hang, chunk.stack?.bottom.bounds ? chunk.stack.GetHang() : 0))
         return hang
     }
 
