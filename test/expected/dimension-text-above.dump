@@ -1,0 +1,28 @@
+origin (0, 56.6706)
+bounds (0, 0) (44.6374, 61.2401)
+hasMissingChars no
+layers 2
+  "0" color=ffffff
+  "Defpoints" color=ffffff
+batches 2
+  LINES layer="0" block=- color=ff0000 lineType=0 vertices=24
+  INDEXED_TRIANGLES layer="0" block=- color=ff0000 lineType=0 chunks=1 vertices=56 indices=36
+primitives 18
+  POLYLINE layer="0" color=ff0000 (0, 0) (44.6374, 0)
+  POLYLINE layer="0" color=ff0000 (0, 48) (0, 58.4206)
+  POLYLINE layer="0" color=ff0000 (0, 56.6706) (30, 56.6706)
+  POLYLINE layer="0" color=ff0000 (30, 45) (30, 58.4206)
+  POLYLINE layer="0" color=ff0000 (33.7972, 25) (44.6374, 25)
+  POLYLINE layer="0" color=ff0000 (42.8874, 0) (42.8874, 25)
+  TRIANGLE layer="0" color=ff0000 (0, 56.6706) (3.5, 55.7956) (3.5, 57.5456)
+  TRIANGLE layer="0" color=ff0000 (13.0556, 61.2401) (13.0556, 57.3512) (15, 57.3512)
+  TRIANGLE layer="0" color=ff0000 (15, 57.3512) (15, 61.2401) (13.0556, 61.2401)
+  TRIANGLE layer="0" color=ff0000 (15.9722, 61.2401) (15.9722, 57.3512) (17.9167, 57.3512)
+  TRIANGLE layer="0" color=ff0000 (17.9167, 57.3512) (17.9167, 61.2401) (15.9722, 61.2401)
+  TRIANGLE layer="0" color=ff0000 (30, 56.6706) (26.5, 55.7956) (26.5, 57.5456)
+  TRIANGLE layer="0" color=ff0000 (38.318, 10.5556) (42.2069, 10.5556) (42.2069, 12.5)
+  TRIANGLE layer="0" color=ff0000 (38.318, 13.4722) (42.2069, 13.4722) (42.2069, 15.4167)
+  TRIANGLE layer="0" color=ff0000 (42.2069, 12.5) (38.318, 12.5) (38.318, 10.5556)
+  TRIANGLE layer="0" color=ff0000 (42.2069, 15.4167) (38.318, 15.4167) (38.318, 13.4722)
+  TRIANGLE layer="0" color=ff0000 (42.8874, 0) (43.7624, 3.5) (42.0124, 3.5)
+  TRIANGLE layer="0" color=ff0000 (42.8874, 25) (43.7624, 21.5) (42.0124, 21.5)

@@ -1658,6 +1658,9 @@ export class DxfScene {
 
         /* styleResolver */
         }, valueName => {
+            if (DIM_TEXT_PLACE_VARS.has(valueName)) {
+                return this._GetAnnotationStyleValue(valueName, entity)
+            }
             const value = this._GetDimStyleValue(valueName, entity, style)
             if (DIM_COLOR_VARS.has(valueName)) {
                 return this._ResolveDimStyleColor(value, entity, blockCtx)
@@ -4749,6 +4752,9 @@ const OMITTED_DIM_STYLE_VALUES = {
     DIMCLRT: 0,
     DIMLDRBLK: ""
 }
+
+/** Where the text of a dimension stands is up to its style alone, never to the header. */
+const DIM_TEXT_PLACE_VARS = new Set(["DIMTAD", "DIMGAP"])
 
 const DIM_COLOR_VARS = new Set(["DIMCLRD", "DIMCLRE", "DIMCLRT"])
 

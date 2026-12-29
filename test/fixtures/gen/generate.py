@@ -925,6 +925,29 @@ def _DimensionArrowhead(doc, msp):
                            dxfattribs={"color": 1})
 
 
+@Fixture("dimension-text-above")
+def _DimensionTextAbove(doc, msp):
+    """Two dimensions as Solid Edge writes them: no geometry block, a style which asks for the text
+    above the dimension line (DIMTAD 1), and a text midpoint which lies on that line.
+
+    The viewer has to move the text off the line itself, by half its height and DIMGAP:
+    3.5 / 2 + 0.875 = 2.625. So "30" is centered at (15, 59.2956), and "25", which reads from the
+    right, at (40.2624, 12.5), left of its line.
+    """
+    style = doc.dimstyles.new("ABOVE", dxfattribs={
+        "dimtad": 1, "dimgap": 0.875, "dimtxt": 3.5, "dimasz": 3.5, "dimexo": 0, "dimexe": 1.75,
+        "dimtih": 0, "dimtoh": 0, "dimdec": 2})
+    for name in ("dimscale", "dimjust", "dimtvp"):
+        style.dxf.discard(name)
+    attribs = {"color": 1, "attachment_point": 5}
+    msp.add_linear_dim(base=(30, 56.6706122383), p1=(0, 48), p2=(30, 45), text="\\A1;<>",
+                       dimstyle="ABOVE",
+                       dxfattribs={**attribs, "text_midpoint": (14.9999996647, 56.6706122383)})
+    msp.add_linear_dim(base=(42.8874418139, 25), p1=(0, 0), p2=(33.7972428038, 25), angle=90,
+                       text="\\A1;<>", dimstyle="ABOVE",
+                       dxfattribs={**attribs, "text_midpoint": (42.8874418139, 12.5000001863)})
+
+
 @Fixture("dimension-degenerate")
 def _DimensionDegenerate(doc, msp):
     """A DIMENSION whose two measurement points coincide.
