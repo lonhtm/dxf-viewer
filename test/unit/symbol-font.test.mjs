@@ -3,6 +3,7 @@ import {test} from "node:test"
 import assert from "node:assert"
 
 import {EncodeSymbols, GetSymbolGlyph, IsSymbolFont} from "../../src/SymbolFont.js"
+import {TestFontFetcher} from "../scene-dump.mjs"
 import {Build, Triangles} from "./annotation-drawing.mjs"
 
 const Text = (content, style = "PLAIN") =>
@@ -192,4 +193,47 @@ test("a symbol which is not known shows as a missing character", async () => {
     }
     const {scene} = await Build(MText("{\\Fgdt;nvwxo}A"), {textStyles: STYLES})
     assert.strictEqual(scene.hasMissingChars, false)
+})
+
+test("the letter O of Solid Edge's font of symbols is a diameter sign", async () => {
+    for (const font of ["semeca1.ttf", "SEMECA1.TTF", "semeca1", " Semeca1 "]) {
+        assert.strictEqual(EncodeSymbols("O", font), "\u2205", font)
+        assert.strictEqual(EncodeSymbols("O 40", font), "\u2205 40", font)
+        assert.ok(!IsSymbolFont(font), "its other letters are not the ones of gdt")
+    }
+    for (const font of ["semeca2.ttf", "semeca1b", "xsemeca1", "txt.shx", "", null]) {
+        assert.strictEqual(EncodeSymbols("O", font), "O", `${font}`)
+    }
+})
+
+test("a text of that font which holds another letter is left as it is", () => {
+    for (const text of ["OA", "NO", "o", "Oo", "n10", "40", "\u2205"]) {
+        assert.strictEqual(EncodeSymbols(text, "semeca1.ttf"), text)
+    }
+})
+
+/** @returns {Promise<{}>} The test font, which has the letter O and the diameter sign besides. */
+async function FontWithSign() {
+    const font = await TestFontFetcher()()
+    const Like = (char, like) => Object.create(font.charToGlyph(like), {
+        unicode: {value: char.codePointAt(0)}, unicodes: {value: [char.codePointAt(0)]}
+    })
+    const glyphs = [...Object.values(font.glyphs.glyphs), Like("O", "A"), Like("\u2205", "I")]
+    return Object.create(font, {glyphs: {value: {glyphs}}})
+}
+
+test("a style with that font shows the sign in a text, an attribute and an MTEXT", async () => {
+    const textStyles = `${STYLES} 0 STYLE 2 EDGE 70 0 40 0 3 semeca1.ttf`
+    const Shown = async entity => {
+        const {scene, primitives} = await Build(entity, {textStyles, fonts: [FontWithSign]})
+        assert.strictEqual(scene.hasMissingChars, false)
+        return Triangles(primitives)
+    }
+    const Attribute = (content, style) =>
+        `0 ATTRIB 5 A3 8 0 10 0 20 0 40 1 1 ${content} 2 TAG 70 0 7 ${style}`
+    for (const Entity of [Text, Attribute, MText]) {
+        const sign = await Shown(Entity("%%c", "PLAIN"))
+        assert.deepStrictEqual(await Shown(Entity("O", "EDGE")), sign)
+        assert.notDeepStrictEqual(await Shown(Entity("O", "PLAIN")), sign)
+    }
 })

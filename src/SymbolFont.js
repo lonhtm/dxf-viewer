@@ -13,6 +13,12 @@ const SYMBOL_FONT_RE = /^(ai|am)?gdt(ans)?(_iv\d+|_*)(\.(shx|ttf))?$/i
 const MAX_FONT_NAME_LENGTH = 256
 /** Such a font of another program has other letters. SolidWorks has one, SWGDT. */
 const OTHER_SYMBOL_FONT_RE = /gdt/i
+/** Solid Edge's font of symbols, of which one letter is known: O is the diameter sign. That is
+ * inferred from drawings, where it stands alone beside a number, not read from the font.
+ */
+const SOLID_EDGE_FONT_RE = /^semeca1(\.ttf)?$/i
+/** Letters of that font which are not known. A text with one is left as it is. */
+const SOLID_EDGE_UNKNOWN_RE = /[A-NP-Za-z]/
 
 /** Code point of a symbol, less the one of its letter. */
 const SYMBOL_PLANE = 0xf0000
@@ -156,16 +162,24 @@ const noteSymbols = new Map(Object.entries({
  * @returns {boolean} True for a font whose letters are known.
  */
 export function IsSymbolFont(name) {
-    return (name?.length ?? 0) <= MAX_FONT_NAME_LENGTH && SYMBOL_FONT_RE.test(name?.trim() ?? "")
+    return IsFontNamed(SYMBOL_FONT_RE, name)
 }
 
-/** Turn the letters of a text which are symbols in its font into code points of their own.
+function IsFontNamed(re, name) {
+    return (name?.length ?? 0) <= MAX_FONT_NAME_LENGTH && re.test(name?.trim() ?? "")
+}
+
+/** Turn the letters of a text which are symbols in its font into code points of their own, or into
+ * the character `%%c` stands for where the symbol is the diameter sign of Solid Edge.
  *
  * @param {string} text
  * @param {?string} fontName
  * @returns {string} The same text for an ordinary font.
  */
 export function EncodeSymbols(text, fontName) {
+    if (IsFontNamed(SOLID_EDGE_FONT_RE, fontName)) {
+        return SOLID_EDGE_UNKNOWN_RE.test(text) ? text : text.replaceAll("O", "\u2205")
+    }
     const isKnown = IsSymbolFont(fontName)
     const isOther = !isKnown &&
         OTHER_SYMBOL_FONT_RE.test(fontName?.slice(0, MAX_FONT_NAME_LENGTH) ?? "")

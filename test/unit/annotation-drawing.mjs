@@ -16,11 +16,13 @@ import {TestFontFetcher} from "../scene-dump.mjs"
  * @param {string} options.blocks
  * @param {string} options.header
  * @param {string} options.objects A whole section.
+ * @param {(function(): Promise<{}>)[]} options.fonts Font fetchers.
  * @returns {Promise<{scene: {}, primitives: object[]}>}
  */
 export async function Build(entities, {style = "41 1 147 0.5 140 1", blocks = "", textStyles = "",
                                        fontGroups = [],
-                                       header = "", objects = "", sceneOptions = {}} = {}) {
+                                       header = "", objects = "", sceneOptions = {},
+                                       fonts = [TestFontFetcher()]} = {}) {
     const text = `
         0 SECTION 2 HEADER ${header} 0 ENDSEC
         0 SECTION 2 TABLES 0 TABLE 2 LAYER
@@ -37,7 +39,7 @@ export async function Build(entities, {style = "41 1 147 0.5 140 1", blocks = ""
         const scene = new DxfScene({sceneOptions})
         await scene.Build(new DxfParser().parseSync(text.trim().split(/\s+/)
             .flatMap(line => line === "FONT_GROUPS" ? fontGroups : [line]).join("\n") + "\n"),
-                          [TestFontFetcher()])
+                          [...fonts])
         return {
             scene: scene.scene,
             primitives: [...new SceneReader(scene.scene).ReadPrimitives()],

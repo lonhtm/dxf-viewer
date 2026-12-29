@@ -72,7 +72,9 @@ time. Most significant reason for missing implementation is lack of correspondin
    (`DIMBLK`, `DIMBLK1`, `DIMBLK2`), only ticks, oblique strokes and "none" are drawn; any other
    one falls back to the default closed filled arrow, since the named block is not instantiated.
  * Fonts of drawing symbols other than gdt and its kin (AMGDT, AIGDT), whose letters show as missing
-   characters. So do the letters of gdt for a center line, a taper and a slope.
+   characters. So do the letters of gdt for a center line, a taper and a slope. Of semeca1, the one
+   of Solid Edge, only the letter O is known, as a diameter sign. That is inferred from drawings,
+   where it stands beside a number, not read from the font; its other letters show as they are.
  * Leaders are drawn from their own data and dimension style. Not drawn are the style of a multileader
    which was changed after it, the fill of a multiline and the finer faces of a smooth MESH.
  * RAY and XLINE inside of blocks.
