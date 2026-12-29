@@ -181,3 +181,25 @@ test("every glyph vertex is inside the glyph's own bounds", async () => {
         }
     }
 })
+
+test("the height of a capital letter comes from the first font which has one", async () => {
+    const Middle = async fonts => {
+        const renderer = new TextRenderer(fonts.map(font => async () => font))
+        await renderer.FetchFonts("8 H\u3001")
+        const [glyph] = renderer.Render({text: "8", startPos: {x: 0, y: 0}, hAlign: 4,
+                                         fontSize: UNIT, color: 0})
+        const ys = glyph.vertices.map(v => v.y)
+        return (Math.min(...ys) + Math.max(...ys)) / 2
+    }
+    const Without = () => {
+        const font = LoadFont()
+        for (const glyph of Object.values(font.glyphs.glyphs)) {
+            glyph.unicodes = glyph.unicodes.filter(code => code !== 0x48)
+        }
+        return font
+    }
+    Close(await Middle([LoadFont()]), 0, "with its own")
+    Close(await Middle([Without(), LoadFont()]), 0, "with the next one's")
+    /* Fonts are scaled for a capital letter to be about as high as the text. */
+    Close(await Middle([Without()]), 40, "without any")
+})

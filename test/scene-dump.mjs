@@ -51,9 +51,9 @@ export function FontFetcher(ttfPath) {
 
 /** @return {function(): Promise<{}>} A fetcher for the generated test font.
  *
- * It covers A, B, I, space, the digits, a period and a hyphen, so fixture text is written from
- * those. Every glyph is a rectangle — see test/fixtures/README.md for why it is generated rather
- * than a real typeface.
+ * It covers A, B, H, I, space, the digits, a period, a comma and a hyphen, so fixture text is
+ * written from those. Every glyph is a rectangle — see test/fixtures/README.md for why it is
+ * generated rather than a real typeface.
  */
 export function TestFontFetcher() {
     return FontFetcher(FONT_PATH)

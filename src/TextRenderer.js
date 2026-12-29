@@ -255,7 +255,8 @@ export class TextRenderer {
             }
             block.PushChar(char, shape)
         }
-        yield* block.Render(startPos, endPos, rotation, widthFactor, hAlign, vAlign, color, layer)
+        yield* block.Render(startPos, endPos, rotation, widthFactor, hAlign, vAlign, color, layer,
+                            this._GetCapitalHeight() * fontSize)
     }
 
     /**
@@ -286,6 +287,13 @@ export class TextRenderer {
         box.FeedText(formattedText)
         yield* box.Render(position, width, rotation, direction, attachment, lineSpacing, color,
                           layer)
+    }
+
+    /** @returns {number} Height of a capital letter for font size 1. It is the same for every text,
+     *  whatever fonts its characters are in, so that texts of one size share their middle.
+     */
+    _GetCapitalHeight() {
+        return this.fonts.find(font => font.capitalHeight)?.capitalHeight ?? 1
     }
 
     /** @returns {CharShape} Shape for the specified character.
@@ -437,6 +445,9 @@ class Font {
         //XXX not really clear what is the resulting unit, check, review and comment it later
         // (100px?)
         this.scale = 100 / ((this.data.unitsPerEm || 2048) * 72)
+        /* For font size 1, null in a font without capital letters. */
+        const capital = this.charMap.get("H")
+        this.capitalHeight = capital ? capital.getMetrics().yMax * this.scale : null
     }
 
     /**
@@ -1271,10 +1282,13 @@ class TextBlock {
      * @param {?number} vAlign Vertical text justification type code (group 73).
      * @param {number} color
      * @param {?string} layer
+     * @param {number} capitalHeight The middle of the text is the middle of a capital letter on its
+     *  baseline, so that it does not depend on what hangs below or rises above.
      * @returns {Generator<Entity>} Rendering entities. Currently just indexed triangles for each
      *  glyph.
      */
-    *Render(startPos, endPos, rotation, widthFactor, hAlign, vAlign, color, layer) {
+    *Render(startPos, endPos, rotation, widthFactor, hAlign, vAlign, color, layer,
+            capitalHeight) {
 
         if (this.bounds === null) {
             return
@@ -1314,14 +1328,14 @@ class TextBlock {
             origin.x = this.bounds.xMin
             break
         case HAlign.CENTER:
-            origin.x = (this.bounds.xMax - this.bounds.xMin) / 2
+            origin.x = (this.bounds.xMin + this.bounds.xMax) / 2
             break
         case HAlign.RIGHT:
             origin.x = this.bounds.xMax
             break
         case HAlign.MIDDLE:
-            origin.x = (this.bounds.xMax - this.bounds.xMin) / 2
-            origin.y = (this.bounds.yMax - this.bounds.yMin) / 2
+            origin.x = (this.bounds.xMin + this.bounds.xMax) / 2
+            origin.y = capitalHeight / 2
             break
         case HAlign.ALIGNED: {
             const f = GetFitScale()
@@ -1345,7 +1359,7 @@ class TextBlock {
             origin.y = this.bounds.yMin
             break
         case VAlign.MIDDLE:
-            origin.y = (this.bounds.yMax - this.bounds.yMin) / 2
+            origin.y = capitalHeight / 2
             break
         case VAlign.TOP:
             origin.y = this.bounds.yMax

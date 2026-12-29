@@ -54,6 +54,8 @@ measurement in the tests is *font units / 720*.
 | `A` | 800×800 box, advance 1000 | the simple case |
 | `B` | the same box with a 400×400 hole | hole triangulation — it must come out a ring, not a filled box |
 | `I` | 200×800 box, advance 400 | a different advance, so layout cannot ignore advance widths |
+| `H` | the box of `A` | the height of a capital letter, which the middle of a text is taken from |
+| `,` | 100×300 box, 200 of it below the baseline | a text must not move with what hangs below it |
 | space | no outline, advance 500 | |
 | `Z` | *absent* | the missing-glyph path and `hasMissingChars` |
 | U+4E00, U+4E8C, U+3001 | boxes with advance 720 | line breaking in a script written without spaces. Their advance is exactly the text height, so an MTEXT reference width reads as a character count |

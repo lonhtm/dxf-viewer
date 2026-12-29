@@ -1264,6 +1264,7 @@ def _WriteFont():
       A  a plain 800x800 box, advance 1000
       B  the same box with a 400x400 hole in it, which is what exercises hole triangulation
       I  a narrow 200x800 box with a smaller advance, so layout cannot ignore advance widths
+      H  the box of A, for the height of a capital letter
       space  no outline, advance 500
     "Z" is deliberately absent, to exercise the missing-glyph path and `hasMissingChars`.
 
@@ -1287,6 +1288,10 @@ def _WriteFont():
     _Rect(pen, 100, 0, 300, 800)
     glyphs["I"] = pen.glyph()
 
+    pen = TTGlyphPen(None)
+    _Rect(pen, 100, 0, 900, 800)
+    glyphs["H"] = pen.glyph()
+
     glyphs["space"] = TTGlyphPen(None).glyph()
     glyphs[".notdef"] = TTGlyphPen(None).glyph()
 
@@ -1300,6 +1305,10 @@ def _WriteFont():
     pen = TTGlyphPen(None)
     _Rect(pen, 100, 0, 200, 100)
     glyphs["period"] = pen.glyph()
+    # The one glyph which hangs below the baseline.
+    pen = TTGlyphPen(None)
+    _Rect(pen, 100, -200, 200, 100)
+    glyphs["comma"] = pen.glyph()
     pen = TTGlyphPen(None)
     _Rect(pen, 100, 300, 500, 400)
     glyphs["hyphen"] = pen.glyph()
@@ -1319,17 +1328,17 @@ def _WriteFont():
 
     order = ([".notdef", "space", "A", "B", "I"] +
              [digit_names[str(d)] for d in range(10)] +
-             ["period", "hyphen", "cjkOne", "cjkTwo", "cjkComma"])
-    advances = {".notdef": 500, "space": 500, "A": 1000, "B": 1000, "I": 400,
-                "period": 300, "hyphen": 600,
+             ["period", "hyphen", "cjkOne", "cjkTwo", "cjkComma", "H", "comma"])
+    advances = {".notdef": 500, "space": 500, "A": 1000, "B": 1000, "I": 400, "H": 1000,
+                "period": 300, "comma": 300, "hyphen": 600,
                 "cjkOne": 720, "cjkTwo": 720, "cjkComma": 720}
     for name in digit_names.values():
         advances[name] = 600
 
     fb = FontBuilder(FONT_UNITS_PER_EM, isTTF=True)
     fb.setupGlyphOrder(order)
-    fb.setupCharacterMap({0x20: "space", 0x41: "A", 0x42: "B", 0x49: "I",
-                          0x2E: "period", 0x2D: "hyphen",
+    fb.setupCharacterMap({0x20: "space", 0x41: "A", 0x42: "B", 0x48: "H", 0x49: "I",
+                          0x2C: "comma", 0x2E: "period", 0x2D: "hyphen",
                           0x2F00: "cjkOne", 0x4E00: "cjkOne", 0x4E8C: "cjkTwo",
                           0x3001: "cjkComma",
                           **{0x30 + d: digit_names[str(d)] for d in range(10)}})

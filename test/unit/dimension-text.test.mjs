@@ -22,16 +22,14 @@ const Middle = points => [0, 1].map(axis => {
 /** A digit of the test font is a box, and its two triangles come after the ones of the arrows.
  * @param {number[][][]} triangles
  * @param {number} dimensions Each has two arrows.
- * @returns {number[][]} Where each text of two digits is centered. A digit is 600 units wide with
- *  100 empty ones before its box, which the centering of a text does not count.
+ * @returns {number[][]} Where each text of two digits is centered.
  */
 function TextCenters(triangles, dimensions = 1) {
     assert.strictEqual(triangles.length, 6 * dimensions, "two arrows and two digits each")
     return Array.from({length: dimensions}, (_, i) => {
         const first = Middle(triangles.slice(i * 6 + 2, i * 6 + 4).flat())
         const second = Middle(triangles.slice(i * 6 + 4, i * 6 + 6).flat())
-        return [0, 1].map(axis =>
-            (first[axis] + second[axis]) / 2 - (second[axis] - first[axis]) / 6)
+        return [0, 1].map(axis => (first[axis] + second[axis]) / 2)
     })
 }
 
@@ -92,8 +90,7 @@ test("the text of an aligned dimension which leans a little stands square above 
          const triangles = Triangles(primitives)
          assert.strictEqual(triangles.length, 8, "two arrows and three digits")
          const [x, y] = Middle(triangles.slice(4, 6).flat())
-         /* Along the line a text is off by the empty space before its first digit. */
-         assert.ok(Math.abs(x - 55.011) < 0.5, `${x}`)
+         assert.ok(Math.abs(x - 55.011) < 0.002, `${x}`)
          const slope = (47.499114543 - 48) / 110
          const above = (y - 106.4039278328 - slope * x) / Math.hypot(1, slope)
          assert.ok(Math.abs(above - 2.625) < 0.002, `${above} above the line`)
