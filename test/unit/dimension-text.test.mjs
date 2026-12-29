@@ -74,8 +74,33 @@ test("a text beside the measured length, still on its line, stands above the lin
     AssertNear(await TextCenter(Dimension({middle: [45, 10]})), [45, 12.625])
 })
 
-test("a text which is off its line already stays", async () => {
-    for (const middle of [[15, 12.625], [15, 7], [15, 10.1], [15, 80]]) {
+test("a text which its line crosses stands above the line, wherever on it the file puts it",
+     async () => {
+         for (const y of [8.3, 9.75, 10.1, 11.7]) {
+             AssertNear(await TextCenter(Dimension({middle: [15, y]})), [15, 12.625], `from ${y}`)
+         }
+     })
+
+test("the text of an aligned dimension which leans a little stands square above its line",
+     async () => {
+         /* A real drawing: the line falls by a quarter of a degree, so the middle of the text is
+          * 0.25 off it, which is 7 % of its height. ezdxf puts it at the same place.
+          */
+         const points = "10 0 20 106.4039278328 13 0 23 48 14 110 24 47.499114543"
+         const middle = [54.999999702, 106.4039278328]
+         const {primitives} = await Build(Dimension({points, middle, type: 161}), {style: STYLE})
+         const triangles = Triangles(primitives)
+         assert.strictEqual(triangles.length, 8, "two arrows and three digits")
+         const [x, y] = Middle(triangles.slice(4, 6).flat())
+         /* Along the line a text is off by the empty space before its first digit. */
+         assert.ok(Math.abs(x - 55.011) < 0.5, `${x}`)
+         const slope = (47.499114543 - 48) / 110
+         const above = (y - 106.4039278328 - slope * x) / Math.hypot(1, slope)
+         assert.ok(Math.abs(above - 2.625) < 0.002, `${above} above the line`)
+     })
+
+test("a text half its height or more from its line stays", async () => {
+    for (const middle of [[15, 12.625], [15, 7], [15, 11.76], [15, 8.24], [15, 80]]) {
         AssertNear(await TextCenter(Dimension({middle})), middle)
     }
 })

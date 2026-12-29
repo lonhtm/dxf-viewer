@@ -40,9 +40,6 @@ const arrowHeadShape = {
     indices: [0, 1, 2]
 }
 
-/** How far from the dimension line a text still counts as on it, in heights of the text. */
-const TEXT_ON_LINE_TOLERANCE = 0.01
-
 /** Arrowhead shapes which can be drawn without instantiating the block DIMBLK names. */
 const ArrowHead = Object.freeze({
     /** The default closed filled arrow. */
@@ -176,11 +173,14 @@ export class LinearDimension {
             //XXX for now just always draw the text above dimension line with fixed gap
             textAnchor = this.vDim.clone().multiplyScalar(this.d1.distanceTo(this.d2) / 2)
                 .add(this.d1).add(this.vDimNorm.clone().multiplyScalar(fontSize * 0.75))
-        } else if (this.styleResolver("DIMTAD") === 1 && this._IsOnLine(textAnchor, fontSize)) {
-            /* The style asks for the text above the line, and the file leaves the place to us. */
-            const gap = (this.styleResolver("DIMGAP") ?? 0) * dimScale
-            textAnchor = textAnchor.clone()
-                .add(this.vDimNorm.clone().multiplyScalar(fontSize / 2 + gap))
+        } else if (this.styleResolver("DIMTAD") === 1) {
+            const height = this._GetHeightAboveLine(textAnchor)
+            /* The style asks for the text above the line, which would strike it through here. */
+            if (Math.abs(height) < fontSize / 2) {
+                const gap = (this.styleResolver("DIMGAP") ?? 0) * dimScale
+                textAnchor = textAnchor.clone()
+                    .add(this.vDimNorm.clone().multiplyScalar(fontSize / 2 + gap - height))
+            }
         }
         const angle = this.vDimNorm.angle() * 180 / Math.PI - 90 +
             (this.params.textRotation ?? 0)
@@ -261,12 +261,10 @@ export class LinearDimension {
     }
 
     /** @param {Vector2} point
-     * @param {number} fontSize
-     * @returns {boolean} True for a point on the dimension line or on its extension.
+     * @returns {number} Its distance from the dimension line or its extension, negative below.
      */
-    _IsOnLine(point, fontSize) {
-        return Math.abs(point.clone().sub(this.d1).dot(this.vDimNorm)) <=
-            fontSize * TEXT_ON_LINE_TOLERANCE
+    _GetHeightAboveLine(point) {
+        return point.clone().sub(this.d1).dot(this.vDimNorm)
     }
 
     _CreateArrowShape(layout, transform, color) {

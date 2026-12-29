@@ -15,7 +15,8 @@ function Shown(length, style) {
 
 test("only the zeros after the decimal separator are left out at the end of a number", () => {
     for (const [length, decimals, shown] of [
-        [12.5, 2, "12.5"], [0.5, 2, "0.5"], [10.2, 2, "10.2"], [10.25, 2, "10.25"],
+        [12.5, 2, "12.5"], [12.5, 3, "12.5"], [0.5, 2, "0.5"], [10.2, 2, "10.2"],
+        [10.25, 2, "10.25"],
         [10.205, 3, "10.205"], [30, 2, "30"], [100, 2, "100"],
         [30, 0, "30"], [120, 0, "120"], [100, 0, "100"], [7, 0, "7"]
     ]) {
