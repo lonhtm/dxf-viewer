@@ -7,8 +7,8 @@ import {MatrixRotateCW, MatrixScale, MatrixTranslate} from "./math/utils.js"
  * @property {Array<{color: ?number, start: Vector2, end: Vector2}>} lines
  * @property {Array<{color: ?number, vertices: Vector2[], indices: number[]}>} triangles One or
  *  more triangles in each item.
- * @property {Array<{text: string, size: number, angle: number, color: number, position: Vector2}>}
- *  texts Each item position is specified as middle point of the rendered text.
+ * @property {Array<{text: string, widthFactor: number, size: number, angle: number, color: number,
+ *  position: Vector2}>} texts Each item position is specified as middle point of the rendered text.
  */
 export class DimensionLayout {
     constructor() {
@@ -26,8 +26,8 @@ export class DimensionLayout {
         this.triangles.push({vertices, indices, color})
     }
 
-    AddText(text, size, angle, color, position) {
-        this.texts.push({text, size, angle, color, position})
+    AddText({text, widthFactor}, size, angle, color, position) {
+        this.texts.push({text, widthFactor, size, angle, color, position})
     }
 }
 
@@ -92,7 +92,8 @@ export class LinearDimension {
      * @property {?number} angle Rotation angle for rotated dimension, deg.
      * @property {boolean} isAligned Dimension line is parallel to base line for aligned dimension.
      * @property {?string} text Dimension text pattern.
-     * @property {function(string): string} FormatText Resolves the format codes of the text.
+     * @property {function(string): {text: string, widthFactor: number}} FormatText Resolves the
+     *  format codes of the text.
      * @property {?Vector2} textAnchor Text location (middle point) override.
      * @property {?number} textRotation Rotation angle of the dimension text away from its default
      *  orientation (the direction of the dimension line)
@@ -101,8 +102,8 @@ export class LinearDimension {
     /**
      * @param {LinearDimensionParams} params
      * @param {function(string): *} styleResolver Provides value for a requested style parameter.
-     * @param {function(string, number): number} textWidthCalculator Get text width in model space
-     *  units for a given text and font size (height).
+     * @param {function({text: string, widthFactor: number}, number): number} textWidthCalculator
+     *  Get text width in model space units for a given text and font size (height).
      */
     constructor(params, styleResolver, textWidthCalculator) {
         this.params = params
@@ -118,7 +119,7 @@ export class LinearDimension {
     }
 
     GetTexts() {
-        return [this._GetText()]
+        return [this._GetText().text]
     }
 
     /**
@@ -326,10 +327,11 @@ export class LinearDimension {
         }
     }
 
+    /** @returns {{text: string, widthFactor: number}} */
     _GetText() {
         if (this.params.text == " ") {
             /* Space indicates empty text. */
-            return ""
+            return {text: "", widthFactor: 1}
         }
         if ((this.params.text ?? "") != "" && this.params.text.indexOf("<>") == -1) {
             /* No value placeholder, just return the text. */

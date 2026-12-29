@@ -1341,10 +1341,11 @@ export class DxfScene {
 
         yield* this.textRenderer.Render({
             text: this._GetShownText(entity),
-            fontSize: entity.textHeight * entity.scale,
+            fontSize: entity.textHeight,
             startPos: entity.startPoint,
             endPos: entity.endPoint,
             rotation: entity.rotation,
+            widthFactor: entity.scale,
             hAlign: entity.horizontalJustification,
             vAlign: entity.verticalJustification,
             color,
@@ -1652,7 +1653,10 @@ export class DxfScene {
             isAligned: type == 1,
             angle: entity.angle,
             text: entity.text,
-            FormatText: text => this._ParseMText(entity, text).GetLine(),
+            FormatText: text => {
+                const parser = this._ParseMText(entity, text)
+                return {text: parser.GetLine(), widthFactor: parser.GetLineWidthFactor()}
+            },
             textAnchor: entity.middleOfText ? new Vector2().copy(entity.middleOfText) : null,
             textRotation: entity.textRotation
 
@@ -1668,8 +1672,8 @@ export class DxfScene {
             return value
 
         /* textWidthCalculator */
-        }, (text, fontSize) => {
-            return this.textRenderer.GetLineWidth(text, fontSize)
+        }, ({text, widthFactor}, fontSize) => {
+            return this.textRenderer.GetLineWidth(text, fontSize, widthFactor)
         })
 
         if (!dim.IsValid()) {
@@ -1786,6 +1790,7 @@ export class DxfScene {
                     fontSize: text.size,
                     startPos: text.position,
                     rotation: text.angle,
+                    widthFactor: text.widthFactor,
                     hAlign: HAlign.CENTER,
                     vAlign: VAlign.MIDDLE,
                     color: text.color ?? color,
@@ -2020,8 +2025,9 @@ export class DxfScene {
         const size = this._GetAnnotationStyleValue("DIMTXT", entity) *
             (this._GetAnnotationStyleValue("DIMSCALE", entity) || 1)
 
+        const widthFactor = this._GetStyleWidthFactor(entity)
         const layout = LayOutTolerance(
-            entity.text, text => this.textRenderer.GetLineWidth(text, size) / size,
+            entity.text, text => this.textRenderer.GetLineWidth(text, size, widthFactor) / size,
             font)
         const transform = this._GetToleranceTransform(entity)
         const PlaceLine = (points, color) => new Entity({
@@ -2047,6 +2053,7 @@ export class DxfScene {
                 text,
                 fontSize: size,
                 startPos: {x: x * size, y: (y - 0.5) * size},
+                widthFactor,
                 hAlign: HAlign.LEFT,
                 vAlign: VAlign.BASELINE,
                 color, layer
@@ -3790,13 +3797,12 @@ export class DxfScene {
         return blockCtx ? null : "0"
     }
 
-    /** The one place which knows the font of a text, as far as it matters: whether it is one of
-     * drawing symbols. A format code in the text itself may name another one.
+    /** The one place which knows the text style of a text.
      *
      * @param {object} entity Raw DXF entity, or the part of one which names the style of its text.
-     * @returns {?string} Name of the font file, null when it is not known.
+     * @returns {?object} Text style record from the STYLE table, null if there is none.
      */
-    _GetTextFont(entity) {
+    _GetTextStyle(entity) {
         let style
         if (entity.type === "TOLERANCE" || IsDimension(entity)) {
             const handle = this._GetAnnotationStyleValue("DIMTXSTY", entity)
@@ -3804,9 +3810,31 @@ export class DxfScene {
         } else {
             style = this._GetEntityTextStyle(entity)
         }
-        style ??= this._GetFontStyle()
+        return style ?? this._GetFontStyle()
+    }
+
+    /** The one place which knows the font of a text, as far as it matters: whether it is one of
+     * drawing symbols. A format code in the text itself may name another one.
+     *
+     * @param {object} entity What _GetTextStyle() takes.
+     * @returns {?string} Name of the font file, null when it is not known.
+     */
+    _GetTextFont(entity) {
+        const style = this._GetTextStyle(entity)
         /* A TrueType font may be named in the extended data alone. */
         return style?.font?.trim() || style?.typeface || null
+    }
+
+    /** The width factor of a text which has none of its own. A TEXT, an ATTRIB and an ATTDEF have
+     * one, group 41, which is 1 when it is absent: the one of their style is only what new ones are
+     * made with. A format code in the text itself may set another one.
+     *
+     * @param {object} entity What _GetTextStyle() takes, of another kind than those.
+     * @returns {number}
+     */
+    _GetStyleWidthFactor(entity) {
+        const factor = this._GetTextStyle(entity)?.widthFactor
+        return factor > 0 ? factor : 1
     }
 
     /** @param {object} entity Raw DXF TEXT, ATTRIB or ATTDEF entity.
@@ -3822,7 +3850,8 @@ export class DxfScene {
      * @returns {MTextFormatParser} It has special characters and symbols resolved.
      */
     _ParseMText(entity, text) {
-        const parser = new MTextFormatParser(this._GetTextFont(entity))
+        const parser = new MTextFormatParser(this._GetTextFont(entity),
+                                             this._GetStyleWidthFactor(entity))
         parser.Parse(ParseSpecialChars(text))
         return parser
     }

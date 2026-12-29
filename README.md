@@ -52,7 +52,8 @@ time. Most significant reason for missing implementation is lack of correspondin
    DXF file (above gigabyte) due to string size limit in JS engine (also making unnecessary memory
    waste for the buffer).
  * Text styling. Currently, text rendering is using just the specified fonts in the specified order.
-   DXF style and font attributes are ignored. Text glyphs are always rendered infilled.
+   DXF style and font attributes are ignored but for the width factor. Text glyphs are always
+   rendered infilled.
  * Advanced formatting support for MTEXT (fonts, text height). Stacked text is rendered, but
    the height codes around it are not, so its size is the AutoCAD default rather than the one
    the drawing asks for. Color is honored per paragraph rather than per span.

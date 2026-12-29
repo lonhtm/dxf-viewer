@@ -217,15 +217,16 @@ export class TextRenderer {
     /** Get width in model space units for a single line of text.
      * @param {string} text
      * @param {number} fontSize
+     * @param {number} widthFactor
      */
-    GetLineWidth(text, fontSize) {
+    GetLineWidth(text, fontSize, widthFactor = 1) {
         const block = new TextBlock(fontSize)
         for (const char of text) {
             const shape = this._GetCharShape(char)
             if (!shape) {
                 continue
             }
-            block.PushChar(char, shape)
+            block.PushChar(char, shape, widthFactor)
         }
         return block.GetCurrentPosition()
     }
@@ -406,10 +407,12 @@ class CharShape {
     /** Get vertices array transformed to the specified position and with the specified size.
      * @param {{x: number, y: number}} position
      * @param {number} size
+     * @param {number} widthFactor
      * @returns {Vector2[]}
      */
-    GetVertices(position, size) {
-        return this.vertices.map(v => v.clone().multiplyScalar(size).add(position))
+    GetVertices(position, size, widthFactor) {
+        return this.vertices.map(v => new Vector2(v.x * size * widthFactor + position.x,
+                                                  v.y * size + position.y))
     }
 }
 
@@ -654,6 +657,7 @@ class TextBox {
         let curAlignment = null
         /* Null for default color which depends on entity color attributes. */
         let curColor = null
+        let widthFactor = 1
 
         for (const item of FlattenScopes(formattedText)) {
             switch (item.type) {
@@ -661,9 +665,9 @@ class TextBox {
             case MTextFormatParser.EntityType.TEXT:
                 for (const c of item.content) {
                     if (c === " ") {
-                        this.curParagraph.FeedSpace()
+                        this.curParagraph.FeedSpace(widthFactor)
                     } else {
-                        this.curParagraph.FeedChar(c)
+                        this.curParagraph.FeedChar(c, widthFactor)
                     }
                 }
                 break
@@ -676,7 +680,7 @@ class TextBox {
                 break
 
             case MTextFormatParser.EntityType.NON_BREAKING_SPACE:
-                this.curParagraph.FeedChar(" ")
+                this.curParagraph.FeedChar(" ", widthFactor)
                 break
 
             case MTextFormatParser.EntityType.TAB:
@@ -711,8 +715,13 @@ class TextBox {
                 this.curParagraph.SetColor(curColor)
                 break
 
+            case MTextFormatParser.EntityType.WIDTH_FACTOR:
+                widthFactor = item.factor
+                break
+
             case MTextFormatParser.EntityType.STACK:
-                this.curParagraph.FeedStack(item.numerator, item.denominator, item.divider)
+                this.curParagraph.FeedStack(item.numerator, item.denominator, item.divider,
+                                            widthFactor)
                 break
             }
         }
@@ -870,7 +879,7 @@ TextBox.Paragraph = class {
     /** Feed character for current chunk. Spaces should be fed by FeedSpace() method. If space
      * character is fed into this method, it is interpreted as non-breaking space.
      */
-    FeedChar(c) {
+    FeedChar(c, widthFactor) {
         const shape = this.textBox.charShapeProvider(c)
         if (shape === null) {
             return
@@ -884,16 +893,16 @@ TextBox.Paragraph = class {
 
             this._AddChunk()
         }
-        this.curChunk.PushChar(c, shape)
+        this.curChunk.PushChar(c, shape, widthFactor)
     }
 
-    FeedSpace() {
+    FeedSpace(widthFactor) {
         if (this.curChunk === null || this.curChunk.lastChar !== null ||
             this.curChunk.stack !== null || this.curChunk.isTab) {
 
             this._AddChunk()
         }
-        this.curChunk.PushSpace()
+        this.curChunk.PushSpace(widthFactor)
     }
 
     /** Feed a tabulator (\^I control code). It always occupies a chunk of its own, because its
@@ -908,14 +917,15 @@ TextBox.Paragraph = class {
      * @param {string} numerator
      * @param {string} denominator
      * @param {string} divider One of "^", "/", "#".
+     * @param {number} widthFactor
      */
-    FeedStack(numerator, denominator, divider) {
+    FeedStack(numerator, denominator, divider, widthFactor) {
         if (this.curChunk === null || this.curChunk.lastChar !== null ||
             this.curChunk.stack !== null || this.curChunk.isTab) {
 
             this._AddChunk()
         }
-        this.curChunk.PushStack(numerator, denominator, divider,
+        this.curChunk.PushStack(numerator, denominator, divider, widthFactor,
                                 this.textBox.charShapeProvider)
     }
 
@@ -1044,6 +1054,7 @@ TextBox.Paragraph.Chunk = class {
         this.prevChunk = prevChunk
         this.lastChar = null
         this.lastShape = null
+        /* As many as would be as wide with the width factor 1. */
         this.leadingSpaces = 0
         this.spaceStartKerning = null
         this.spaceEndKerning = null
@@ -1053,11 +1064,12 @@ TextBox.Paragraph.Chunk = class {
         this.isTab = false
     }
 
-    PushSpace() {
+    /** @param {number} widthFactor */
+    PushSpace(widthFactor) {
         if (this.block || this.stack || this.isTab) {
             throw new Error("Illegal operation")
         }
-        this.leadingSpaces++
+        this.leadingSpaces += widthFactor
     }
 
     /** Make this chunk a tabulator. It holds no glyphs; its width is the distance from wherever
@@ -1073,8 +1085,9 @@ TextBox.Paragraph.Chunk = class {
     /**
      * @param {string} char
      * @param {CharShape} shape
+     * @param {number} widthFactor
      */
-    PushChar(char, shape) {
+    PushChar(char, shape, widthFactor) {
         if (this.spaceStartKerning === null) {
             if (this.leadingSpaces === 0) {
                 this.spaceStartKerning = 0
@@ -1084,13 +1097,13 @@ TextBox.Paragraph.Chunk = class {
                     this.prevChunk.fontSize === this.fontSize &&
                     this.prevChunk.lastShape.font === this.paragraph.textBox.spaceShape.font) {
 
-                    this.spaceStartKerning =
+                    this.spaceStartKerning = widthFactor *
                         this.prevChunk.lastShape.font.GetKerning(this.prevChunk.lastChar, " ")
                 } else {
                     this.spaceStartKerning = 0
                 }
                 if (shape.font === this.paragraph.textBox.spaceShape.font) {
-                    this.spaceEndKerning = shape.font.GetKerning(" ", char)
+                    this.spaceEndKerning = widthFactor * shape.font.GetKerning(" ", char)
                 } else {
                     this.spaceEndKerning = 0
                 }
@@ -1100,7 +1113,7 @@ TextBox.Paragraph.Chunk = class {
         if (this.block === null) {
             this.block = new TextBlock(this.fontSize, this.color)
         }
-        this.block.PushChar(char, shape)
+        this.block.PushChar(char, shape, widthFactor)
 
         this.lastChar = char
         this.lastShape = shape
@@ -1110,15 +1123,16 @@ TextBox.Paragraph.Chunk = class {
      * @param {string} numerator
      * @param {string} denominator
      * @param {string} divider One of "^", "/", "#".
+     * @param {number} widthFactor
      * @param {function(string): ?CharShape} charShapeProvider
      */
-    PushStack(numerator, denominator, divider, charShapeProvider) {
+    PushStack(numerator, denominator, divider, widthFactor, charShapeProvider) {
         if (this.spaceStartKerning === null) {
             /* Kerning against a stack is not defined, so leading spaces keep their bare width. */
             this.spaceStartKerning = 0
             this.spaceEndKerning = 0
         }
-        this.stack = new TextStack(this.fontSize, this.color, divider)
+        this.stack = new TextStack(this.fontSize, this.color, divider, widthFactor)
         this.stack.Fill(numerator, denominator, charShapeProvider)
     }
 
@@ -1262,23 +1276,26 @@ class TextBlock {
     /**
      * @param {string} char
      * @param {CharShape} shape
+     * @param {number} widthFactor Of this character and its distance to the one before it. Render()
+     *  takes one for the whole block, in addition.
      */
-    PushChar(char, shape) {
+    PushChar(char, shape, widthFactor = 1) {
         /* Initially store with just font size and characters position applied. Origin is the first
          * character base point.
          */
+        const width = this.fontSize * widthFactor
         let offset
         if (this.prevChar !== null && this.prevFont === shape.font) {
             offset = this.prevFont.GetKerning(this.prevChar, char)
         } else {
             offset = 0
         }
-        const x = this.curX + offset * this.fontSize
+        const x = this.curX + offset * width
         let vertices
         if (shape.vertices && shape.vertices.length > 0) {
-            vertices = shape.GetVertices({x, y: 0}, this.fontSize)
-            const xMin = x + shape.bounds.xMin * this.fontSize
-            const xMax = x + shape.bounds.xMax * this.fontSize
+            vertices = shape.GetVertices({x, y: 0}, this.fontSize, widthFactor)
+            const xMin = x + shape.bounds.xMin * width
+            const xMax = x + shape.bounds.xMax * width
             const yMin = shape.bounds.yMin * this.fontSize
             const yMax = shape.bounds.yMax * this.fontSize
             /* Leading/trailing spaces not accounted intentionally now. */
@@ -1301,7 +1318,7 @@ class TextBlock {
         } else {
             vertices = null
         }
-        this.curX = x + shape.advance * this.fontSize
+        this.curX = x + shape.advance * width
         this.glyphs.push({shape, vertices})
         this.prevChar = char
         this.prevFont = shape.font
@@ -1466,11 +1483,13 @@ class TextStack {
      * @param {?number} color
      * @param {string} divider One of "^" (no divider line), "/" (horizontal divider line) or "#"
      *  (slanted divider line).
+     * @param {number} widthFactor
      */
-    constructor(fontSize, color, divider) {
+    constructor(fontSize, color, divider, widthFactor) {
         this.fontSize = fontSize
         this.color = color
         this.divider = divider
+        this.widthFactor = widthFactor
         //XXX The stack height the drawing carries, and any \H scope around the code, are both
         // ignored, so the pieces are always drawn at the AutoCAD default fraction of the
         // surrounding text height.
@@ -1489,7 +1508,7 @@ class TextStack {
             for (const c of text) {
                 const shape = charShapeProvider(c)
                 if (shape !== null) {
-                    block.PushChar(c, shape)
+                    block.PushChar(c, shape, this.widthFactor)
                 }
             }
         }
@@ -1559,7 +1578,7 @@ class TextStack {
             /* The slanted line crosses the junction of the two pieces, spanning the full stack
              * height.
              */
-            const slant = size / 2
+            const slant = size / 2 * this.widthFactor
             vertices = [Place(x + topWidth - slant, bottomY),
                         Place(x + topWidth + slant, topY + size)]
         }

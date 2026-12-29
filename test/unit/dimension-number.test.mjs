@@ -8,7 +8,7 @@ import {LinearDimension} from "../../src/LinearDimension.js"
 function Shown(length, style) {
     const dimension = new LinearDimension({
         p1: new Vector2(0, 0), p2: new Vector2(length, 0), anchor: new Vector2(0, 5),
-        isAligned: false, angle: 0, text: "<>", FormatText: text => text
+        isAligned: false, angle: 0, text: "<>", FormatText: text => ({text, widthFactor: 1})
     }, name => style[name] ?? null, () => 1)
     return dimension.GetTexts()[0]
 }

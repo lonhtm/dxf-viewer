@@ -34,7 +34,11 @@ const EntityType = Object.freeze({
      */
     STACK: 6,
     /** "^I" tabulator control code, or a literal tab character. Advances to the next tab stop. */
-    TAB: 7
+    TAB: 7,
+    /** What follows has another width factor, by a \W code, by the end of its scope, or by the text
+     * style. "factor" property specified, which holds whatever scope the next entities are in.
+     */
+    WIDTH_FACTOR: 8
     /* Many others are not yet implemented. */
 })
 
@@ -98,9 +102,13 @@ export function* FlattenScopes(items) {
 
 export class MTextFormatParser {
 
-    /** @param {?string} fontName Font of the text style. */
-    constructor(fontName = null) {
+    /**
+     * @param {?string} fontName Font of the text style.
+     * @param {number} widthFactor Width factor of the text style.
+     */
+    constructor(fontName = null, widthFactor = 1) {
         this.fontName = fontName
+        this.widthFactor = widthFactor
         this.entities = []
     }
 
@@ -109,11 +117,12 @@ export class MTextFormatParser {
         let textStart = 0
         let state = State.TEXT
         let scopeStack = []
-        const fontStack = []
+        const formatStack = []
         let curEntities = this.entities
         let curPos = 0
-        /* Font of the current scope. */
+        /* Font and width factor of the current scope. */
         let fontName = this.fontName
+        let widthFactor = 1
         const _this = this
 
         function EmitText() {
@@ -168,6 +177,24 @@ export class MTextFormatParser {
             }
         }
 
+        function SetWidthFactor(factor) {
+            if (factor !== widthFactor) {
+                widthFactor = factor
+                curEntities.push({type: EntityType.WIDTH_FACTOR, factor})
+            }
+        }
+
+        /** A \W code takes the place of the factor before it, and multiplies it with an "x" at its
+         * end. The sign means nothing, as in ezdxf.
+         */
+        function EmitWidthFactor(argument) {
+            const isRelative = /x\s*$/i.test(argument)
+            const factor = Math.abs(parseFloat(argument)) * (isRelative ? widthFactor : 1)
+            if (factor > 0 && Number.isFinite(factor)) {
+                SetWidthFactor(factor)
+            }
+        }
+
         /** @param {string} format Letter of a format code with an argument.
          * @param {string} argument
          */
@@ -185,6 +212,9 @@ export class MTextFormatParser {
             case "f":
             case "F":
                 fontName = argument.split("|")[0]
+                break
+            case "W":
+                EmitWidthFactor(argument)
                 break
             }
         }
@@ -256,7 +286,7 @@ export class MTextFormatParser {
             curEntities.push(scope)
             curEntities = scope.content
             scopeStack.push(scope)
-            fontStack.push(fontName)
+            formatStack.push({fontName, widthFactor})
         }
 
         function PopScope() {
@@ -265,13 +295,17 @@ export class MTextFormatParser {
                 return
             }
             scopeStack.pop()
-            fontName = fontStack.pop()
+            const format = formatStack.pop()
             if (scopeStack.length === 0) {
                 curEntities = _this.entities
             } else {
                 curEntities = scopeStack[scopeStack.length - 1].content
             }
+            fontName = format.fontName
+            SetWidthFactor(format.widthFactor)
         }
+
+        SetWidthFactor(this.widthFactor)
 
         for (;curPos < n; curPos++) {
             const c = text.charAt(curPos)
@@ -447,6 +481,19 @@ export class MTextFormatParser {
 
         return parts.join("").replace(/ ?\0+ ?/g, GAP).replace(/^\0|\0$/g, "")
             .replaceAll(GAP, " ")
+    }
+
+    /** @returns {number} Width factor of the line GetLine() returns: the one its first text has. */
+    GetLineWidthFactor() {
+        let factor = 1
+        for (const item of FlattenScopes(this.GetContent())) {
+            if (item.type === EntityType.WIDTH_FACTOR) {
+                factor = item.factor
+            } else if (item.type === EntityType.TEXT || item.type === EntityType.STACK) {
+                break
+            }
+        }
+        return factor
     }
 
     /** Return only text chunks in a flattened sequence of strings. */
