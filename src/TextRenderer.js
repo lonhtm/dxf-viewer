@@ -763,16 +763,17 @@ class TextBox {
 
         const lineHeight = lineSpacing * 5 * this.fontSize / 3
 
-        let height = 0
+        let numLines = 0
         for (const p of this.paragraphs) {
-            if (p.lines === null) {
-                /* Paragraph always occupies at least one line. */
-                height++
-            } else {
-                height += p.lines.length
-            }
+            /* Paragraph always occupies at least one line. */
+            numLines += p.lines === null ? 1 : p.lines.length
         }
-        height *= lineHeight
+        /* The spacing is between lines, so there is none below the last one, which is as high as
+         * its text.
+         */
+        const height = (numLines - 1) * lineHeight + this.fontSize
+        /* A stack hangs below its line. A box attached at its bottom stands on it. */
+        const bottom = height + (this.paragraphs.at(-1).lines?.at(-1)?.GetHang() ?? 0)
 
         /* TOP_LEFT is the box origin itself. It is also the default for group 71, so an attachment
          * point which is absent or out of range gets it, as it gets left alignment above. ezdxf
@@ -798,15 +799,15 @@ class TextBox {
             origin.y = -height / 2
             break
         case MTextAttachment.BOTTOM_LEFT:
-            origin.y = -height
+            origin.y = -bottom
             break
         case MTextAttachment.BOTTOM_CENTER:
             origin.x = width / 2
-            origin.y = -height
+            origin.y = -bottom
             break
         case MTextAttachment.BOTTOM_RIGHT:
             origin.x = width
-            origin.y = -height
+            origin.y = -bottom
             break
         }
 
@@ -1201,6 +1202,13 @@ TextBox.Paragraph.Line = class {
         }
     }
 
+    /** @returns {number} How far the stacks of the line reach below its baseline. */
+    GetHang() {
+        let hang = 0
+        this.ForEachChunk(chunk => hang = Math.max(hang, chunk.stack?.GetHang() ?? 0))
+        return hang
+    }
+
     ForEachChunk(handler) {
         for (let i = 0; i < this.numChunks; i++) {
             handler(this.paragraph.chunks[this.startChunkIdx + i])
@@ -1468,6 +1476,13 @@ class TextStack {
         return Math.max(top, bottom)
     }
 
+    /** @returns {number} How far the lower piece reaches below the baseline of the surrounding
+     *  text, on whose middle the pair is centered.
+     */
+    GetHang() {
+        return this.partSize * TextStack.HEIGHT_SCALE - this.fontSize / 2
+    }
+
     /** @param {number} x Chunk position in the text box.
      * @param {number} y Baseline of the surrounding text in the text box.
      * @param {Matrix3} transform Text box transform.
@@ -1488,7 +1503,7 @@ class TextStack {
          */
         const separation = size * (2 * TextStack.HEIGHT_SCALE - 1)
         const middle = y + this.fontSize / 2
-        const bottomY = middle - (separation + size) / 2
+        const bottomY = y - this.GetHang()
         const topY = bottomY + separation
         let topX, bottomX
         if (this.divider === "#") {
