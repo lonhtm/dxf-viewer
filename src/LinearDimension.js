@@ -353,8 +353,8 @@ export class LinearDimension {
 
         let measText = measurement.toFixed(this.styleResolver("DIMDEC") ?? 2)
 
-        if (trailingZeroSupp) {
-            measText = measText.replace(/.0+$/, "")
+        if (trailingZeroSupp && measText.includes(".")) {
+            measText = measText.replace(/\.?0+$/, "")
         }
 
         if (leadZeroSupp) {
