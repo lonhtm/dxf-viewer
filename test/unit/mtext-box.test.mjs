@@ -158,8 +158,20 @@ test("a stack in the last line stands on the point, not below it", async () => {
                "in the last of two")
     AssertNear(await BaseLines(MText(`${TOLERANCE}\\PH`, "71 8")), [110, 113.84, 107.96, 100],
                "in the first of two")
+    for (const attachment of [7, 9]) {
+        AssertNear(await BaseLines(MText(TOLERANCE, `71 ${attachment}`)), [102.04, 105.88, 100],
+                   `one line, attached at ${attachment}`)
+    }
     AssertNear(await BaseLines(MText(TOLERANCE, "71 5")), [97, 100.84, 94.96], "middle")
     AssertNear(await BaseLines(MText(TOLERANCE, "71 2")), [94, 97.84, 91.96], "top")
+})
+
+test("a stack in a wrapped line lifts the text only when that line is the last", async () => {
+    /* The stack and the word after it don't fit into one line. */
+    AssertNear(await BaseLinesOf("{\\H0.7x;\\S1^2;} H", "71 8 41 5"), [113.84, 107.96, 100],
+               "in the first of two")
+    AssertNear(await BaseLinesOf("H {\\H0.7x;\\S1^2;}", "71 8 41 5"), [112.04, 105.88, 100],
+               "in the last of two")
 })
 
 test("a superscript in the last line does not lift the text", async () => {
