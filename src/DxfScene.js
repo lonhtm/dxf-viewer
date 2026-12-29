@@ -673,9 +673,12 @@ export class DxfScene {
         if (entity.hidden) {
             return false
         }
+        /* What a block holds is in the space of its inserts, whatever it says itself. */
+        if (this.options.suppressPaperSpace && entity.inPaperSpace && !blockCtx) {
+            return false
+        }
         if (this.options.hidingLayerStates) {
-            return !this._IsHiddenByLayer(entity, blockCtx) &&
-                (!this.options.suppressPaperSpace || !entity.inPaperSpace)
+            return !this._IsHiddenByLayer(entity, blockCtx)
         }
         const layerName = this._GetEntityLayer(entity)
         if (layerName != "0") {
@@ -684,7 +687,7 @@ export class DxfScene {
                 return false
             }
         }
-        return !this.options.suppressPaperSpace || !entity.inPaperSpace
+        return true
     }
 
     async _FetchFonts(dxf) {
