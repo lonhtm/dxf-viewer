@@ -4,7 +4,7 @@ import {Matrix3, Vector2, Vector3} from "three"
 import {MatrixRotateCW, MatrixScale, MatrixTranslate} from "./math/utils.js"
 import {OcsBasis, OcsToWcsMatrix, WcsToOcs} from "./math/Ocs.js"
 import {
-    InterpolateBSpline, InterpolateClosedFitPoints, InterpolateFitPoints
+    InterpolateClosedFitPoints, InterpolateFitPoints, SampleBSpline
 } from "./math/Spline.js"
 import {TextRenderer, ParseSpecialChars, HAlign, VAlign} from "./TextRenderer.js"
 import {DefaultTextOptions} from "./TextRendererOptions.js"
@@ -2970,12 +2970,11 @@ export class DxfScene {
                             break
                         }
                         const controlPoints = edge.controlPoints.map(p => [p.x, p.y])
-                        const subdivisions = controlPoints.length * SPLINE_SUBDIVISION
-                        const step = 1 / subdivisions
-                        for (let i = 0; i <= subdivisions; i++) {
-                            const pt = InterpolateBSpline(i * step, edge.degreeOfSplineCurve,
-                                                          controlPoints, edge.knotValues)
-                            vertices.push(new Vector2(pt[0], pt[1]))
+                        for (const [x, y] of SampleBSpline(
+                            controlPoints.length * SPLINE_SUBDIVISION, edge.degreeOfSplineCurve,
+                            controlPoints, edge.knotValues)) {
+
+                            vertices.push(new Vector2(x, y))
                         }
                         break
                     default:
@@ -3615,16 +3614,10 @@ export class DxfScene {
             }
             return
         }
-        const degree = entity.degreeOfSplineCurve
         const controlPoints = entity.controlPoints.map(p => [p.x, p.y])
-        const knots = entity.knotValues
-        const vertices = []
-        const subdivisions = controlPoints.length * SPLINE_SUBDIVISION
-        const step = 1 / subdivisions
-        for (let i = 0; i <= subdivisions; i++) {
-            const pt = InterpolateBSpline(i * step, degree, controlPoints, knots)
-            vertices.push({x: pt[0], y: pt[1]})
-        }
+        const vertices = SampleBSpline(controlPoints.length * SPLINE_SUBDIVISION,
+                                       entity.degreeOfSplineCurve, controlPoints, entity.knotValues)
+            .map(([x, y]) => ({x, y}))
         yield new Entity({type: Entity.Type.POLYLINE, vertices, layer, color, lineType})
     }
 

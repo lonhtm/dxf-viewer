@@ -18,7 +18,6 @@ const CLOSED_COINCIDENCE = 1e-9
 
 
 /** Get a point on a B-spline.
- * https://github.com/thibauts/b-spline
  * @param {number} t Point position on spline, [0..1].
  * @param {number} degree B-spline degree.
  * @param {number[][]} points Control points. Each point should have the same dimension which
@@ -29,89 +28,118 @@ const CLOSED_COINCIDENCE = 1e-9
  * @returns {number[]} Resulting point on the specified position.
  */
 export function InterpolateBSpline(t, degree, points, knots = null, weights = null) {
-    let i, j, s, l             // function-scoped iteration variables
-    const n = points.length    // points count
-    const d = points[0].length // point dimensionality
+    knots = CheckKnots(degree, points, knots)
+    t = ToKnotDomain(t, degree, knots)
+    return EvaluateBSpline(t, FindSpan(t, degree, knots, degree), degree, points, knots, weights)
+}
 
+/** Get points evenly along a whole B-spline, by its parameter. The time is linear in their number,
+ * whatever the number of control points is.
+ *
+ * @param {number} numSegments
+ * @param {number} degree See InterpolateBSpline().
+ * @param {number[][]} points
+ * @param {?number[]} knots
+ * @returns {number[][]} `numSegments + 1` points.
+ */
+export function SampleBSpline(numSegments, degree, points, knots = null) {
+    knots = CheckKnots(degree, points, knots)
+    /* The segment of a point is never before the one of the last point, when the knots are in
+     * order. In a damaged file they may not be.
+     */
+    const isOrdered = knots.every((knot, i) => i === 0 || knot >= knots[i - 1])
+    const step = 1 / numSegments
+    const result = []
+    let span = degree
+    for (let i = 0; i <= numSegments; i++) {
+        const t = ToKnotDomain(i * step, degree, knots)
+        span = FindSpan(t, degree, knots, isOrdered ? span : degree)
+        result.push(EvaluateBSpline(t, span, degree, points, knots))
+    }
+    return result
+}
+
+/** @returns {number[]} The knot vector, a uniform one when there is none.
+ * @throws {Error} When it is no spline.
+ */
+function CheckKnots(degree, points, knots) {
+    const n = points.length
     if (degree < 1) {
         throw new Error("Degree must be at least 1 (linear)")
     }
     if (degree > (n - 1)) {
         throw new Error("Degree must be less than or equal to point count - 1")
     }
-
-    if (!weights) {
-        // build weight vector of length [n]
-        weights = []
-        for (i = 0; i < n; i++) {
-            weights[i] = 1
-        }
-    }
-
     if (!knots) {
-        // build knot vector of length [n + degree + 1]
-        knots = []
-        for (i = 0; i < n + degree + 1; i++) {
-            knots[i] = i
-        }
-    } else {
-        if (knots.length !== n + degree + 1) {
-            throw new Error("Bad knot vector length")
-        }
+        return Array.from({length: n + degree + 1}, (_, i) => i)
     }
+    if (knots.length !== n + degree + 1) {
+        throw new Error("Bad knot vector length")
+    }
+    return knots
+}
 
-    const domain = [
-        degree,
-        knots.length - 1 - degree
-    ]
-
-    // remap t to the domain where the spline is defined
-    const low  = knots[domain[0]]
-    const high = knots[domain[1]]
+/** Remap a position in [0..1] to the part of the knot vector where the spline is defined. */
+function ToKnotDomain(t, degree, knots) {
+    const low = knots[degree]
+    const high = knots[knots.length - 1 - degree]
     t = t * (high - low) + low
-
     if (t < low) {
-        t = low
-    } else if (t > high) {
-        t = high
+        return low
     }
+    return t > high ? high : t
+}
 
-    // find s (the spline segment) for the [t] value provided
-    for (s = domain[0]; s < domain[1]; s++) {
-        if (t >= knots[s] && t <= knots[s + 1]) {
-            break
-        }
+/** @param {number} t Value in the domain of the knot vector.
+ * @param {number} degree
+ * @param {number[]} knots
+ * @param {number} first Where to start to search.
+ * @returns {number} Index of the first spline segment which holds the value.
+ */
+function FindSpan(t, degree, knots, first) {
+    const last = knots.length - 1 - degree
+    let span = first
+    while (span < last && !(t >= knots[span] && t <= knots[span + 1])) {
+        span++
     }
+    return span
+}
 
-    // convert points to homogeneous coordinates
+/** De Boor's algorithm, after https://github.com/thibauts/b-spline. Only the `degree + 1` control
+ * points which bend the segment are read.
+ *
+ * @param {number} t Value in the domain of the knot vector.
+ * @param {number} span Index of the spline segment which holds it.
+ * @returns {number[]} Point of the curve.
+ */
+function EvaluateBSpline(t, span, degree, points, knots, weights = null) {
+    /* The points in homogeneous coordinates. */
+    const first = span - degree
     const v = []
-    for (i = 0; i < n; i++) {
-        v[i] = []
-        for (j = 0; j < d; j++) {
-            v[i][j] = points[i][j] * weights[i]
-        }
-        v[i][d] = weights[i]
+    for (let i = first; i <= span; i++) {
+        const weight = weights ? weights[i] : 1
+        const point = points[i].map(value => value * weight)
+        point.push(weight)
+        v.push(point)
     }
+    const dimension = v[0].length
 
-    // l (level) goes from 1 to the curve degree + 1
-    let alpha
-    for (l = 1; l <= degree + 1; l++) {
-        // build level l of the pyramid
-        for (i = s; i > s - degree - 1 + l; i--) {
-            alpha = (t - knots[i]) / (knots[i + degree + 1 - l] - knots[i])
-            // interpolate each component
-            for (j = 0; j < d + 1; j++) {
-                v[i][j] = (1 - alpha) * v[i - 1][j] + alpha * v[i][j]
+    /* Level goes from 1 to the curve degree, each has a point less than the one before. */
+    for (let level = 1; level <= degree; level++) {
+        for (let i = span; i > first - 1 + level; i--) {
+            const alpha = (t - knots[i]) / (knots[i + degree + 1 - level] - knots[i])
+            const point = v[i - first]
+            const previous = v[i - first - 1]
+            for (let j = 0; j < dimension; j++) {
+                point[j] = (1 - alpha) * previous[j] + alpha * point[j]
             }
         }
     }
 
-    // convert back to cartesian and return
-    const result = []
-    for (i = 0; i < d; i++) {
-        result[i] = v[s][i] / v[s][d]
-    }
-    return result
+    /* Back to cartesian. */
+    const result = v[degree]
+    const weight = result.pop()
+    return result.map(value => value / weight)
 }
 
 /** Get points of a spline which FitPointsToBSpline() returned, evenly between its fit points. Each
