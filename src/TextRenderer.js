@@ -763,17 +763,32 @@ class TextBox {
 
         const lineHeight = lineSpacing * 5 * this.fontSize / 3
 
-        let numLines = 0
+        /* The last line is the last one which holds something: line breaks and spaces at the end of
+         * the text add no lines to the box.
+         */
+        let numLines = 1
+        let lastLine = null
+        let lineIdx = 0
         for (const p of this.paragraphs) {
-            /* Paragraph always occupies at least one line. */
-            numLines += p.lines === null ? 1 : p.lines.length
+            if (p.lines === null) {
+                /* An empty paragraph occupies a line. */
+                lineIdx++
+                continue
+            }
+            for (const line of p.lines) {
+                lineIdx++
+                if (line.HasContent()) {
+                    numLines = lineIdx
+                    lastLine = line
+                }
+            }
         }
         /* The spacing is between lines, so there is none below the last one, which is as high as
          * its text.
          */
         const height = (numLines - 1) * lineHeight + this.fontSize
         /* A stack hangs below its line. A box attached at its bottom stands on it. */
-        const bottom = height + (this.paragraphs.at(-1).lines?.at(-1)?.GetHang() ?? 0)
+        const bottom = height + (lastLine?.GetHang() ?? 0)
 
         /* TOP_LEFT is the box origin itself. It is also the default for group 71, so an attachment
          * point which is absent or out of range gets it, as it gets left alignment above. ezdxf
@@ -1139,6 +1154,11 @@ TextBox.Paragraph.Chunk = class {
         return width
     }
 
+    /** @returns {boolean} False for spaces, non-breaking ones and tabulators included. */
+    HasContent() {
+        return this.stack !== null || (this.block?.bounds ?? null) !== null
+    }
+
     /** @param {number} x Chunk position in the text box.
      * @param {number} y Text line baseline in the text box.
      * @param {Matrix3} transform Text box transform.
@@ -1200,6 +1220,13 @@ TextBox.Paragraph.Line = class {
         default:
             throw new Error("Unhandled alignment: " + this.paragraph.alignment)
         }
+    }
+
+    /** @returns {boolean} False when there are only spaces in the line. */
+    HasContent() {
+        let hasContent = false
+        this.ForEachChunk(chunk => hasContent ||= chunk.HasContent())
+        return hasContent
     }
 
     /** @returns {number} How far the stacks of the line reach below its baseline. */

@@ -14,8 +14,13 @@ const HEIGHT = 6
 const X = 50
 const Y = 100
 
-const MText = (content, groups) =>
-    `0 MTEXT 5 A1 8 0 100 AcDbMText 10 ${X} 20 ${Y} 40 ${HEIGHT} 1 ${content} ${groups}`
+const MText = (content, groups) => Entity(`1 ${content}`, groups)
+
+/** The content comes from the option `fontGroups`, which may hold spaces. */
+const SpacedMText = groups => Entity("FONT_GROUPS", groups)
+
+const Entity = (content, groups) =>
+    `0 MTEXT 5 A1 8 0 100 AcDbMText 10 ${X} 20 ${Y} 40 ${HEIGHT} ${content} ${groups}`
 
 /** @returns {object[][]} Two triangles of each glyph, in the order of the text. */
 async function Glyphs(entity, options) {
@@ -31,6 +36,10 @@ async function Glyphs(entity, options) {
 async function BaseLines(entity, options) {
     return (await Glyphs(entity, options)).map(points => Math.min(...points.map(p => p[1])))
 }
+
+/** @returns {Promise<number[]>} The same for a content which may hold spaces. */
+const BaseLinesOf = (content, groups) =>
+    BaseLines(SpacedMText(groups), {fontGroups: ["1", content]})
 
 function AssertNear(actual, expected, message) {
     assert.strictEqual(actual.length, expected.length, `${message}: number of values`)
@@ -88,6 +97,57 @@ test("a line which is wrapped counts like one of its own", async () => {
 test("an empty line between two others counts", async () => {
     AssertNear(await BaseLines(MText("H\\P\\PH", "71 5")), [107, 87], "middle")
     AssertNear(await BaseLines(MText("H\\P\\PH", "71 8")), [120, 100], "bottom")
+})
+
+/* Line breaks at the end, with or without spaces around them. */
+const ENDINGS = ["\\P", "\\P\\P", "\\P ", " \\P", "\\P \\P", "\\P\\P  ", "\\P\\~", "\\P^I"]
+
+for (const [row, vertical] of ["top", "middle", "bottom"].entries()) {
+    test(`a line break at the end adds no line, attached at ${vertical}`, async () => {
+        for (const ending of ENDINGS) {
+            for (const text of ["H", "H\\PH", "H\\P\\PH", "\\PH"]) {
+                for (const column of [1, 2, 3]) {
+                    for (const spacing of [1, 1.084, 1.5]) {
+                        const groups = `71 ${row * 3 + column} 44 ${spacing}`
+                        AssertNear(await BaseLinesOf(text + ending, groups),
+                                   await BaseLinesOf(text, groups),
+                                   `"${text}${ending}", ${groups}`)
+                    }
+                }
+            }
+        }
+    })
+}
+
+test("a line break at the end of a scope adds no line", async () => {
+    AssertNear(await BaseLinesOf("{\\fArial|b0|i0;H\\P}", "71 5"), [97], "middle")
+    AssertNear(await BaseLinesOf("{\\fArial|b0|i0;H\\P}", "71 8"), [100], "bottom")
+})
+
+test("a stack stands on the point when only line breaks follow it", async () => {
+    for (const ending of ENDINGS) {
+        AssertNear(await BaseLinesOf(`H\\PH{\\H0.7x;\\S1^2;}${ending}`, "71 8"),
+                   [112.04, 102.04, 105.88, 100], `"${ending}"`)
+    }
+})
+
+test("a text of line breaks and spaces alone draws nothing", async () => {
+    for (const content of ["\\P", "\\P\\P", " ", "\\P ", " \\P ", "\\~", ""]) {
+        for (const attachment of [1, 5, 8]) {
+            /* The second text says that the drawing is built to its end. */
+            const entities = `${SpacedMText(`71 ${attachment}`)} ${MText("H", "71 8")}`
+            AssertNear(await BaseLines(entities, {fontGroups: ["1", content]}), [100],
+                       `"${content}", ${attachment}`)
+        }
+    }
+})
+
+test("a dimension's number stands on its point when a line break ends it", async () => {
+    const blocks = "0 BLOCK 5 B0 8 0 2 *D1 70 1 10 0 20 0 3 *D1 " +
+        `${MText("12\\P", "71 5 44 1.084")} 0 ENDBLK 5 B1 8 0`
+    AssertNear(await BaseLines("0 DIMENSION 5 D1 8 0 100 AcDbDimension 2 *D1 70 160 " +
+                               "10 40 20 90 13 0 23 0 14 40 24 0 1 <>", {blocks}),
+               [97, 97], "in its block")
 })
 
 test("a stack in the last line stands on the point, not below it", async () => {
