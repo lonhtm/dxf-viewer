@@ -125,6 +125,20 @@ test("DIMSCALE scales both the text and its gap", async () => {
     AssertNear(await TextCenter(Dimension(), {style: `${STYLE} 40 2`}), [15, 15.25])
 })
 
+test("DIMSCALE scales the band in which the line crosses a text, not where in it the text was",
+     async () => {
+         /* The text is 7 high, so the line at 10 crosses it from 6.5 to 13.5. */
+         const options = {style: `${STYLE} 40 2`}
+         for (const y of [7.5, 9, 11.5, 13.4]) {
+             AssertNear(await TextCenter(Dimension({middle: [15, y]}), options), [15, 15.25],
+                        `from ${y}`)
+         }
+         for (const y of [6.4, 13.6]) {
+             AssertNear(await TextCenter(Dimension({middle: [15, y]}), options), [15, y],
+                        `from ${y}`)
+         }
+     })
+
 test("a dimension with its block is drawn as the block shows it", async () => {
     const blocks = "0 BLOCK 5 A1 330 B1 8 0 2 *D1 70 1 10 0 20 0 3 *D1 " +
         "0 MTEXT 8 0 10 15 20 10 40 3.5 71 5 1 30 0 ENDBLK"

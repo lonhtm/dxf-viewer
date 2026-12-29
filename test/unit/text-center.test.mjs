@@ -50,6 +50,15 @@ test("the middle of a text is as far from its left edge as from its right one", 
     }
 })
 
+test("the middle between the edges is not the middle of the way the pen went", async () => {
+    /* The ideographic comma has 90 units free before it and 450 after it. */
+    for (const groups of ["72 1", "72 1 73 2", "72 4"]) {
+        const {left, right} = await Extent(Text("9、", groups))
+        AssertNear(right - left, 770 * UNIT, `width with ${groups}`)
+        AssertNear((left + right) / 2, 50, `middle with ${groups}`)
+    }
+})
+
 test("a text which is not centered stays where it was", async () => {
     const start = await Extent(Text("89,5", "72 0"))
     AssertNear(start.left, 0, "left edge")
